@@ -7,7 +7,9 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { __audioContexts: number };
     w.__audioContexts = 0;
-    const Real = window.AudioContext;
+    // Playwright's WebKit on Windows has no Web Audio. A stand-in is counted there, so that both tests still mean
+    // the same: whether the app creates an AudioContext (src/ui/sound.ts looks up the same global).
+    const Real = window.AudioContext ?? (class {} as unknown as typeof AudioContext);
     window.AudioContext = class extends Real {
       constructor(...args: ConstructorParameters<typeof AudioContext>) {
         super(...args);
