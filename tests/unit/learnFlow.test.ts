@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LEARN_PASSES_DEFAULT, arrowVisible, attempt, autoStep, back, isLearned, nextRound, normalisePasses, pending, show, startLine } from '../../src/core/learnFlow';
+import { LEARN_PASSES_DEFAULT, arrowVisible, attempt, autoStep, back, isLearned, learnTiming, nextRound, normalisePasses, pending, show, startLine } from '../../src/core/learnFlow';
 import type { FlowMove, FlowState } from '../../src/core/learnFlow';
 import { meetsOpening, viewOrientation } from '../../src/core/colors';
 import { canImport, prepareCandidates } from '../../src/data/importer';
@@ -244,5 +244,16 @@ describe('Choosing a side', () => {
     s = playRound(s);
     expect(s).toMatchObject({ outcome: 'next', pass: 2 });
     expect(nextRound(line, s).pass).toBe(3);
+  });
+});
+
+describe('the pauses of the walk-through', () => {
+  it('are 700 ms before the opponent moves and 1300 ms between rounds when no test asks for others', () => {
+    expect(learnTiming()).toEqual({ autoMs: 700, roundMs: 1300 });
+    expect(learnTiming({})).toEqual({ autoMs: 700, roundMs: 1300 });
+  });
+
+  it('can be made quick by the tests, down to 0', () => {
+    expect(learnTiming({ learnAutoMs: 0, learnRoundMs: 60 })).toEqual({ autoMs: 0, roundMs: 60 });
   });
 });

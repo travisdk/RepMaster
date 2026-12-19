@@ -29,6 +29,14 @@ Rules:
 - A test that is slow or flaky is fixed at its cause (fixed waits, slow setup, the real engine where a mock is enough), not removed.
 - The desktop app runs in WebKitGTK on Linux, not in Chromium. Tests that touch files, streams or other browser APIs (file pickers, `Blob`, `ReadableStream`, `DecompressionStream`, `TextDecoder`, clipboard, drag and drop) must also run in Playwright's WebKit project: `pnpm exec playwright test --project=webkit <file>`. Add the spec (in `tests/e2e/`) to the `testMatch` of the `webkit` project in `playwright.config.ts`. Green Chromium tests alone do not show that such a feature works in the app. To check the real engine or the real window, use `scripts/real-app/`: it drives the real Tauri app and WebKitGTK under X11, with the native file dialog. Use it when something depends on WebKitGTK or on native dialogs. It is not part of the ordinary test runs, `pnpm test:*` or CI, and needs `xdotool` and ImageMagick (see its README).
 
+### While working with tests
+
+- **Stop rule:** if the same test fails twice in a row after a change, stop. Report what was tried and what is seen, and wait. Do not try a third variant on your own.
+- Run single specs while working; run the whole suite only at the end.
+- Use `--reporter=line`.
+- Read screenshots and whole log files only when a test fails and they are needed.
+- Never read `src/data/wikibooks/positions.json` in its entirety.
+
 ## Licens og andres kode
 
 RepMaster er AGPL-3.0-only. Derfor:

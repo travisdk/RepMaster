@@ -6,7 +6,7 @@ import { MoveList, useBoardHeight } from './MoveList';
 import { suggestColor } from '../core/catalog';
 import { playBoardMove, sanToSquares } from '../core/chessutil';
 import { meetsOpening } from '../core/colors';
-import { LEARN_AUTO_MS, LEARN_ROUND_PAUSE_MS, arrowVisible, attempt, autoStep, back, isLearned, nextRound, pending, show, startLine } from '../core/learnFlow';
+import { arrowVisible, attempt, autoStep, back, isLearned, learnTiming, nextRound, pending, show, startLine } from '../core/learnFlow';
 import type { FlowMove } from '../core/learnFlow';
 import { matchByMoves } from '../core/matching';
 import { buildLines, fensAlong } from '../core/tree';
@@ -69,7 +69,7 @@ export function LearnPage({ id, focusNode }: { id: number; focusNode?: number })
 /** Timing of the walk-through; the tests make it quick. */
 function timing() {
   const t = (window as unknown as { __REPMASTER_TEST__?: { learnAutoMs?: number; learnRoundMs?: number } }).__REPMASTER_TEST__;
-  return { autoMs: t?.learnAutoMs ?? LEARN_AUTO_MS, roundMs: t?.learnRoundMs ?? LEARN_ROUND_PAUSE_MS };
+  return learnTiming(t);
 }
 
 function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnData; focusNode?: number; onDone: () => void }) {

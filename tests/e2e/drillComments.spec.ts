@@ -24,19 +24,25 @@ test.beforeEach(async ({ page }) => {
 
 /** Imports the line, learns it, and starts Drill on it (the app's own size, then resized by the test). */
 async function startDrill(page: Page) {
-  await page.goto('/');
-  await page.getByTestId('nav-add').click();
-  await page.getByTestId('add-input').fill(PGN);
-  await expect(page.getByTestId('add-preview')).toBeVisible();
-  await chooseSide(page, 'black');
-  await page.getByTestId('add-confirm').click();
-  await continueAfterImport(page);
-  await expect(page.getByTestId('learn-board')).toBeVisible();
-  await playLearnLine(page, 'black');
-  await expect(page.getByTestId('line-done')).toBeVisible();
-  await page.getByTestId('nav-home').click();
-  await page.getByTestId('train-now').click();
-  await expect(page.getByTestId('drill-prompt')).toHaveAttribute('data-phase', 'ask', { timeout: 15_000 });
+  await test.step('import', async () => {
+    await page.goto('/');
+    await page.getByTestId('nav-add').click();
+    await page.getByTestId('add-input').fill(PGN);
+    await expect(page.getByTestId('add-preview')).toBeVisible();
+    await chooseSide(page, 'black');
+    await page.getByTestId('add-confirm').click();
+    await continueAfterImport(page);
+    await expect(page.getByTestId('learn-board')).toBeVisible();
+  });
+  await test.step('learn', async () => {
+    await playLearnLine(page, 'black');
+    await expect(page.getByTestId('line-done')).toBeVisible();
+  });
+  await test.step('start drill', async () => {
+    await page.getByTestId('nav-home').click();
+    await page.getByTestId('train-now').click();
+    await expect(page.getByTestId('drill-prompt')).toHaveAttribute('data-phase', 'ask', { timeout: 15_000 });
+  });
 }
 
 const countIn = (page: Page, text: string) => page.evaluate((s) => document.body.textContent!.split(s).length - 1, text);

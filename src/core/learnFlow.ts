@@ -12,6 +12,11 @@ export const LEARN_AUTO_MS = 700;
 export const LEARN_ROUND_PAUSE_MS = 1300;
 export const LEARN_PASSES_DEFAULT = 3;
 
+/** The pauses of the walk-through: the normal ones, unless the tests ask for quicker ones. */
+export function learnTiming(test?: { learnAutoMs?: number; learnRoundMs?: number }): { autoMs: number; roundMs: number } {
+  return { autoMs: test?.learnAutoMs ?? LEARN_AUTO_MS, roundMs: test?.learnRoundMs ?? LEARN_ROUND_PAUSE_MS };
+}
+
 /** How many rounds a line takes: 1 (with the arrow), 2 (the second from memory) or 3 (the third from the start). */
 export type Passes = 1 | 2 | 3;
 
