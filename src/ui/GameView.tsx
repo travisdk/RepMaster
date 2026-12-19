@@ -12,6 +12,7 @@ import { copyText } from './clipboard';
 import { BoardBar, useFlip } from './color';
 import { Page, YouAreIn } from './components';
 import { EvalBarView } from './EvalBar';
+import { FoldText } from './FoldText';
 import { useAsync, useKeys } from './hooks';
 import { useLiveAnalysis } from './live';
 import { MoveList, useBoardHeight } from './MoveList';
@@ -157,11 +158,7 @@ function Replay({ game, row, startNode, extra, leftNote }: { game: ViewGame; row
               {leftNote ?? (node.by === row.color ? t('leftHereYou') : t('leftHereOpponent'))}
             </p>
           )}
-          {node.comment && (
-            <p className="game-comment" data-testid="view-comment">
-              {node.comment}
-            </p>
-          )}
+          {node.comment && <FoldText key={cursor} text={node.comment} className="game-comment" testId="view-comment" toggleId="view-comment-more" />}
         </div>
         <div className="col-side">
           {alternatives.length > 0 && (

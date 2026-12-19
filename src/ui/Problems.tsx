@@ -2,6 +2,7 @@ import { findProblems } from '../core/drill';
 import { useApp } from './app';
 import { Board } from './Board';
 import { Empty, Page } from './components';
+import { FoldText } from './FoldText';
 import { useAsync } from './hooks';
 
 export function ProblemsPage() {
@@ -35,7 +36,13 @@ export function ProblemsPage() {
                   <div>
                     <strong>{n.san}</strong> <span className="muted">· {t('failedTimes', { n: p.fails })}</span>
                   </div>
-                  <div className="comment-text">{n.comment || <span className="muted">{t('noComment')}</span>}</div>
+                  {n.comment ? (
+                    <FoldText key={`${p.openingId}-${p.nodeId}`} text={n.comment} className="comment-text" testId="problem-comment" toggleId="problem-comment-more" />
+                  ) : (
+                    <div className="comment-text">
+                      <span className="muted">{t('noComment')}</span>
+                    </div>
+                  )}
                 </div>
                 <div className="problem-actions">
                   <button className="btn primary" onClick={() => go({ name: 'learn', id: p.openingId, focusNode: p.nodeId })} data-testid="problem-learn">

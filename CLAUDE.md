@@ -23,6 +23,7 @@ All tests are under `tests/`:
 
 Rules:
 
+- Automatic tests and scripts never play sound. The app is silent under the Playwright tests (the test marker, and the browser's automation flag), and under `REPMASTER_QUIET=1 pnpm dev`, which the Playwright web server and `scripts/real-app/` use. Do not remove that, and do not start the app for a script without it. The user's own sound setting is never changed by tests.
 - Screenshots in `docs/screenshots` only when the UI changed, and only of the affected screens.
 - Never skip, disable or weaken a failing test. If a test is slow, mention it in the report instead.
 - A test that is slow or flaky is fixed at its cause (fixed waits, slow setup, the real engine where a mock is enough), not removed.

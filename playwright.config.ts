@@ -9,10 +9,10 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL: 'http://127.0.0.1:1420', viewport: { width: 1280, height: 860 }, screenshot: 'only-on-failure' },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 860 } } },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 860 }, launchOptions: { args: ['--mute-audio'] } } },
     // The desktop app runs in WebKitGTK on Linux; Playwright's WebKit is the closest match. Tests that touch files,
     // streams or other browser APIs run here too (see CLAUDE.md).
-    { name: 'webkit', use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 860 } }, testMatch: /(importCollection|fileImport|topbar|keepPages)\.spec\.ts/ },
+    { name: 'webkit', use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 860 } }, testMatch: /(importCollection|fileImport|topbar|keepPages|learnActions|sound|drillComments)\.spec\.ts/ },
   ],
-  webServer: { command: 'pnpm dev', url: 'http://127.0.0.1:1420', reuseExistingServer: true, timeout: 60_000 },
+  webServer: { command: 'pnpm dev', url: 'http://127.0.0.1:1420', reuseExistingServer: true, timeout: 60_000, env: { REPMASTER_QUIET: '1' } },
 });

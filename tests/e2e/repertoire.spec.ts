@@ -164,19 +164,17 @@ test('"About this position" from Wikibooks on the opening page and in Learn mode
   await readMoreRoundTrip(box);
 });
 
-/** Long texts show only the first sentences with "Read more"; the rest unfolds and folds again. */
+/** A long text shows its first eight lines with "Show more"; the rest unfolds and folds again. */
 async function readMoreRoundTrip(box: Locator) {
   const text = box.getByTestId('about-text');
   await expect(box.getByTestId('read-more')).toBeVisible();
-  await expect(box.getByTestId('read-more')).toHaveText('Read more');
+  await expect(box.getByTestId('read-more')).toHaveText('Show more');
   await expect(text).toHaveAttribute('data-expanded', 'false');
-  const short = (await text.textContent())!;
-  expect(short.match(/[.!?](\s|$)/g)!.length).toBeLessThanOrEqual(3);
-  expect(short.trim()).toMatch(/[.!?]$/); // cut at a sentence boundary
+  const folded = (await text.boundingBox())!.height;
   await box.screenshot({ path: 'docs/screenshots/18-wikibooks-read-more.png' });
   await box.getByTestId('read-more').click();
   await expect(text).toHaveAttribute('data-expanded', 'true');
-  expect((await text.textContent())!.length).toBeGreaterThan(short.length);
+  expect((await text.boundingBox())!.height).toBeGreaterThan(folded);
   await expect(box.getByTestId('read-more')).toHaveText('Show less');
   await box.getByTestId('read-more').click();
   await expect(text).toHaveAttribute('data-expanded', 'false');

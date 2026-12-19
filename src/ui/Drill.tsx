@@ -16,6 +16,7 @@ import { tacticsQuota } from '../core/puzzle';
 import type { PuzzleCardRow } from '../data/repositories';
 import { setSoundEnabled, sounds } from './sound';
 import { WhyPanel } from './Why';
+import { FoldText } from './FoldText';
 import type { WhyMove } from './Why';
 import { isGentle, judgeMove } from '../core/moveJudge';
 import { blendPlan, seededRandom } from '../core/blend';
@@ -100,6 +101,8 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
   /** The move the app expects in the question asked (for tests and screen readers). */
   const [expectedSan, setExpectedSan] = useState('');
   const [comment, setComment] = useState('');
+  /** Counts the comments shown, so a long comment folds again for the next move. */
+  const [commentRound, setCommentRound] = useState(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>(openings.get(session.plan.items[0]!.openingId)!.color);
   const flip = useFlip(orientation);
   const [openingName, setOpeningName] = useState('');
@@ -187,6 +190,7 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
         saveQueue.current = saveQueue.current.then(() => repos.cards.saveReview(rec)).catch(() => undefined);
       }
       setComment(s.node.comment);
+      setCommentRound((n) => n + 1);
       if (out.correct) {
         (played.san.includes('x') ? sounds.capture : sounds.correct)();
         setFen(played.fen);
@@ -298,26 +302,17 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
                 {feedback.text}
               </div>
             )}
-            {comment && phase !== 'ask' && <div className="comment-card compact" data-testid="drill-comment">{comment}</div>}
+            {comment && phase !== 'ask' && (
+              <div className="comment-card compact" data-testid="drill-comment">
+                <FoldText key={commentRound} text={comment} className="comment-text" testId="drill-comment-text" toggleId="drill-comment-more" />
+              </div>
+            )}
             {phase !== 'ask' && (
               <div className="row-actions">
                 <button className="btn ghost small" onClick={() => go({ name: 'masters', fen })} data-testid="drill-masters">
                   {t('mastersHere')}
                 </button>
               </div>
-            )}
-          </div>
-          <div className="shortcuts">
-            <button className="btn" onClick={hint} disabled={phase !== 'ask'} data-testid="hint">
-              {t('hint')} <kbd>H</kbd>
-            </button>
-            <button className="btn" onClick={showMe} disabled={phase !== 'revealed' || explaining} data-testid="show-me">
-              {t('showMe')} <kbd>Enter</kbd>
-            </button>
-            {phase === 'revealed' && wrong && !explaining && (
-              <button className="btn" onClick={() => setExplaining(true)} data-testid="why-btn">
-                {t('whyButton')}
-              </button>
             )}
           </div>
           {explaining && wrong && (
@@ -347,6 +342,22 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
               }}
             />
           )}
+          {/* the action line stays at the bottom of the window, as in Learn */}
+          <div className="action-line" role="group" aria-label={t('drillActions')} data-testid="drill-actions">
+            <div className="shortcuts">
+              <button className="btn" onClick={hint} disabled={phase !== 'ask'} data-testid="hint">
+                {t('hint')} <kbd>H</kbd>
+              </button>
+              <button className="btn" onClick={showMe} disabled={phase !== 'revealed' || explaining} data-testid="show-me">
+                {t('showMe')} <kbd>Enter</kbd>
+              </button>
+              {phase === 'revealed' && wrong && !explaining && (
+                <button className="btn" onClick={() => setExplaining(true)} data-testid="why-btn">
+                  {t('whyButton')}
+                </button>
+              )}
+          </div>
+          </div>
         </div>
       </div>
     </Page>

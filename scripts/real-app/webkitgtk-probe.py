@@ -4,6 +4,8 @@ Usage: xvfb-run -a python3 scripts/webkitgtk-probe.py [probe-file] [url]
 The probe is an async function body; its return value (JSON) is printed. Start `pnpm dev` first.
 """
 import json
+import os
+import subprocess
 import sys
 import gi
 
@@ -17,9 +19,10 @@ url = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:1420/"
 win = Gtk.Window()
 view = WebKit2.WebView()
 win.add(view)
-win.set_default_size(900, 600)
+# PROBE_W, PROBE_H: the window size (the desktop app starts at 1180 x 800)
+win.set_default_size(int(os.environ.get("PROBE_W", 900)), int(os.environ.get("PROBE_H", 600)))
 win.show_all()
-state = {"started": False, "ticks": 0}
+state = {"started": False, "ticks": 0, "mark": ""}
 
 
 def on_load(v, event):
@@ -32,11 +35,21 @@ def on_load(v, event):
 def poll():
     state["ticks"] += 1
     t = view.get_title() or ""
+    # MARK:name in the title is a checkpoint: printed once, so a script can take a screenshot at that moment
+    if t.startswith("MARK:") and t != state["mark"]:
+        state["mark"] = t
+        print(t, flush=True)
+    # MOVE:x:y:n in the title asks for a real click at screen x, y (xdotool). Real input is needed where the app
+    # ignores synthetic events, as the chess board does. Each request is made once.
+    if t.startswith("MOVE:") and t != state.get("move"):
+        state["move"] = t
+        _, x, y, _n = t.split(":")
+        subprocess.run(["xdotool", "mousemove", x, y, "click", "1"], check=False)
     if t.startswith("RESULT:"):
         print(json.dumps(json.loads(t[7:]), indent=2, ensure_ascii=False))
         Gtk.main_quit()
         return False
-    if state["ticks"] > 300:
+    if state["ticks"] > int(os.environ.get("PROBE_TICKS", 300)):
         print("timeout; title =", t)
         Gtk.main_quit()
         return False

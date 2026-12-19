@@ -30,10 +30,11 @@ import { sounds, setSoundEnabled } from './sound';
 import { introForLine, whyForMove } from '../core/explain';
 import { loadWikiIndex } from '../data/wikibooks';
 import type { WikiIndex } from '../core/wikibooks';
-import { teaser } from '../core/sentences';
+import { sameText } from '../core/commentText';
 import { modelLineOf } from '../core/modelGames';
 import { ModelGamesPanel } from './ModelGames';
 import { OwnGamesButton } from './OwnGames';
+import { FoldText } from './FoldText';
 
 interface LearnData {
   row: UserOpeningRow;
@@ -110,6 +111,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   const [meetNote, setMeetNote] = useState(false);
   const [showModel, setShowModel] = useState(false);
   const marking = useRef(false);
+  const nextRef = useRef<HTMLButtonElement>(null);
   const flip = useFlip(row.color);
   const [wiki, setWiki] = useState<WikiIndex | undefined>();
   useEffect(() => {
@@ -257,6 +259,10 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
     }
   };
   const done = flow.status === 'done';
+  // a finished line hands the focus to "Next line", so Enter works with a screen reader too
+  useEffect(() => {
+    if (done) nextRef.current?.focus({ preventScroll: true });
+  }, [done]);
 
   useKeys({ ArrowLeft: goBack, Escape: onDone, ArrowRight: () => done && nextLine(), Enter: () => done && nextLine(), ' ': () => done && nextLine() }, [flow, lineIdx]);
 
@@ -301,12 +307,11 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
             <Board fen={fen} orientation={flip.orientation} lastMove={lastMove} shapes={arrow ? undefined : curNode.shapes} arrow={arrow} interactive={interactive} nonce={nonce} testId="learn-board" />
           </div>
           <YouAreIn fens={fens} />
-          {why && (
+          {/* the same text as the comment card shows is not repeated here */}
+          {why && !sameText(why.text, curNode.comment) && (
             <div className="explain-box" data-testid="why-box" data-source={why.source}>
               <div className="explain-head">{t('whyHeading')}</div>
-              {teaser(why.text).head.map((p, i) => (
-                <p key={i}>{p}</p>
-              ))}
+              <FoldText key={`${why.source}:${lastNode?.id}`} text={why.text} testId="why-text" toggleId="why-more" />
               {why.source === 'wikibooks' && <p className="muted small">{t('wikiCredit')}</p>}
             </div>
           )}
@@ -322,9 +327,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
           {introShown && intro && (
             <div className="explain-box" data-testid="line-intro" data-source={intro.source}>
               <div className="explain-head">{t('introHeading')}</div>
-              {teaser(intro.text).head.map((p, i) => (
-                <p key={i}>{p}</p>
-              ))}
+              <FoldText key={`intro:${line?.nodes[0] ?? 0}`} text={intro.text} testId="intro-text" toggleId="intro-more" />
               {intro.source === 'wikibooks' && <p className="muted small">{t('wikiCredit')}</p>}
             </div>
           )}
@@ -347,7 +350,14 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
                 <span className={`pill ${mine ? 'mine' : 'theirs'}`}>{mine ? t('yourMove') : t('opponentMove')}</span>
               </div>
             )}
-            <div className="comment-text">{curNode.comment || <span className="muted">{flow.step === 0 && !waiting ? t('learnStart') : t('noComment')}</span>}</div>
+            {curNode.comment ? (
+              // a new move starts folded again
+              <FoldText key={`${curNode.id}:${flow.step}`} text={curNode.comment} className="comment-text" testId="comment-text" toggleId="comment-more" />
+            ) : (
+              <div className="comment-text">
+                <span className="muted">{flow.step === 0 && !waiting ? t('learnStart') : t('noComment')}</span>
+              </div>
+            )}
             {flow.step > 0 && curNode.source && SOURCE_KEY[curNode.source] && (
               <div className="muted small move-source" data-testid="move-source" data-source={curNode.source}>
                 {t(SOURCE_KEY[curNode.source]!)}
@@ -391,30 +401,34 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
           )}
           {done && <ExtensionBox state={ext.state} row={row} tree={tree} onBuild={(n) => go({ name: 'extend', id, node: n })} onDismiss={ext.dismiss} onStop={() => void ext.stop()} />}
 
-          <div className="nav-buttons">
-            <button className="btn huge" onClick={goBack} disabled={flow.status === 'done' || (flow.step <= flow.from && flow.status === 'playing')} aria-label={t('back')} data-testid="learn-back">
-              ← <kbd>←</kbd>
-            </button>
-            {done ? (
-              <button className="btn primary huge grow" onClick={nextLine} data-testid="learn-next">
-                {isLast ? t('finish') : t('nextLine')} <kbd>→</kbd>
+          {/* the action line stays at the bottom of the window, whatever the text above it is */}
+          <div className="action-line" role="group" aria-label={t('learnActions')} data-testid="learn-actions">
+            <div className="nav-buttons">
+              <button className="btn huge" onClick={goBack} disabled={flow.status === 'done' || (flow.step <= flow.from && flow.status === 'playing')} aria-label={t('back')} data-testid="learn-back">
+                ← <kbd>←</kbd>
               </button>
-            ) : (
-              <button className="btn huge grow" onClick={showMove} disabled={!waiting} data-testid="learn-show">
-                {t('learnShow')}
+              {/* keyed apart: the button that says "Next line" never turns into "Show move" under the same focus */}
+              {done ? (
+                <button key="next" ref={nextRef} className="btn primary huge grow" onClick={nextLine} data-testid="learn-next">
+                  {isLast ? t('finish') : t('nextLine')} <kbd>→</kbd> / <kbd>Enter</kbd>
+                </button>
+              ) : (
+                <button key="show" className="btn huge grow" onClick={showMove} disabled={!waiting} data-testid="learn-show">
+                  {t('learnShow')}
+                </button>
+              )}
+            </div>
+            {!done && (
+              <button className="link-button" onClick={nextLine} data-testid="learn-skip">
+                {t('learnSkip')}
+              </button>
+            )}
+            {done && isLast && (
+              <button className="btn ghost" onClick={() => go({ name: 'drill', ids: [id] })} data-testid="start-drill">
+                {t('startDrill')}
               </button>
             )}
           </div>
-          {!done && (
-            <button className="link-button" onClick={nextLine} data-testid="learn-skip">
-              {t('learnSkip')}
-            </button>
-          )}
-          {done && isLast && (
-            <button className="btn ghost" onClick={() => go({ name: 'drill', ids: [id] })} data-testid="start-drill">
-              {t('startDrill')}
-            </button>
-          )}
         </div>
       </div>
     </Page>

@@ -2,12 +2,26 @@
 let ctx: AudioContext | undefined;
 let enabled = true;
 
+/** Set by vite.config from REPMASTER_QUIET=1: the dev server that tests and scripts/real-app start. */
+declare const __REPMASTER_QUIET__: boolean;
+
 export function setSoundEnabled(on: boolean) {
   enabled = on;
 }
 
+/**
+ * True under automatic tests and test runs: then no sound is made and no AudioContext is created. Any one of three
+ * signs is enough: the quiet dev server, the test marker of the Playwright tests, or a browser driven by automation.
+ * The user's own sound setting is not touched.
+ */
+export function soundsSilenced(): boolean {
+  if (typeof __REPMASTER_QUIET__ !== 'undefined' && __REPMASTER_QUIET__) return true;
+  if (typeof window === 'undefined') return false;
+  return (window as unknown as { __REPMASTER_TEST__?: unknown }).__REPMASTER_TEST__ !== undefined || navigator.webdriver === true;
+}
+
 function tone(freq: number, ms: number, type: OscillatorType = 'sine', gain = 0.06, delay = 0) {
-  if (!enabled) return;
+  if (!enabled || soundsSilenced()) return;
   try {
     ctx ??= new AudioContext();
     const t0 = ctx.currentTime + delay;
