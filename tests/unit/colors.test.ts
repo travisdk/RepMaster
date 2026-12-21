@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { chapterFit, orderChaptersByColor, otherColor } from '../../src/core/colors';
 import { parseChapters } from '../../src/core/pgn';
-import { forceColor, importCandidates, prepareCandidates } from '../../src/data/importer';
+import { forceColor, prepareCandidates } from '../../src/data/importer';
 import { Repos } from '../../src/data/repositories';
 import { CARO_STUDY_PGN } from '../fixtures/pgn';
-import { realCatalog } from './helpers';
+import { realCatalog, importCandidates } from './helpers';
 import { memoryDb } from './nodeDriver';
 import { trainableNodeIds } from '../../src/core/repertoireChoice';
 

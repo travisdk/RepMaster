@@ -14,8 +14,12 @@ export interface KeptPage<R> {
 
 export const MAX_PAGES = 16;
 
-/** The same address gives the same page. */
+/**
+ * The same address gives the same page. The build guide is one page however it is opened: the one in progress keeps
+ * its own opening, colour and steps, and a request for another opening is asked about there.
+ */
 export function pageKey(route: { name: string }): string {
+  if (route.name === 'build') return JSON.stringify([['name', 'build']]);
   const fields = route as unknown as Record<string, unknown>;
   return JSON.stringify(Object.keys(fields).sort().filter((k) => fields[k] !== undefined).map((k) => [k, fields[k]]));
 }
@@ -25,12 +29,17 @@ export function showPage<R extends { name: string }>(pages: readonly KeptPage<R>
   const key = pageKey(route);
   const seen = Math.max(0, ...pages.map((p) => p.seen)) + 1;
   let next = pages.filter((p) => p.key === key || !p.done);
-  next = next.some((p) => p.key === key) ? next.map((p) => (p.key === key ? { ...p, seen } : p)) : [...next, { key, route, seen }];
+  next = next.some((p) => p.key === key) ? next.map((p) => (p.key === key ? { ...p, seen } : p)) : [...next, { key, route: keptAddress(route), seen }];
   while (next.length > max) {
     const oldest = next.reduce((a, b) => (b.seen < a.seen ? b : a));
     next = next.filter((p) => p !== oldest);
   }
   return next;
+}
+
+/** The address a page keeps while it is not on screen. The build guide keeps no opening in it: it asks for its own state. */
+function keptAddress<R extends { name: string }>(route: R): R {
+  return route.name === 'build' ? ({ name: 'build' } as R) : route;
 }
 
 /** The sections of the menu that go back to where the user was, also when that started from a position or an opening. */

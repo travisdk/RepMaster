@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { chooseMove, findConflicts, trainableNodeIds } from '../../src/core/repertoireChoice';
 import { parseChapters, treeFromPgn } from '../../src/core/pgn';
-import { prepareCandidates, importCandidates } from '../../src/data/importer';
+import { prepareCandidates } from '../../src/data/importer';
 import { Repos } from '../../src/data/repositories';
-import { realCatalog } from './helpers';
+import { realCatalog, importCandidates } from './helpers';
 import { memoryDb } from './nodeDriver';
 
 const NOW = Date.now();

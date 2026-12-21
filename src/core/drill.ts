@@ -34,6 +34,8 @@ export interface PlanOptions {
   openingIds?: number[];
   /** Extra practice the user asked for: every learned move is asked, due or not, and the daily limit does not apply. */
   practice?: boolean;
+  /** Only the cards of these nodes are asked, per opening id (the moves of the lines the user picked). */
+  onlyNodes?: ReadonlyMap<number, ReadonlySet<number>>;
 }
 
 export interface DrillItem {
@@ -68,6 +70,11 @@ export function trainedView(o: DrillOpening): DrillOpening {
   return { ...o, cards: new Map([...o.cards].filter(([id]) => ok.has(id))) };
 }
 
+/** The opening with only the cards of the given nodes (the moves of the lines picked for training). */
+export function restrictToNodes(o: DrillOpening, nodes: ReadonlySet<number>): DrillOpening {
+  return { ...o, cards: new Map([...o.cards].filter(([id]) => nodes.has(id))) };
+}
+
 export function isDueToday(card: DrillCard, now: number): boolean {
   return !isNewCard(card.state) && card.state.due <= endOfLocalDay(now);
 }
@@ -90,7 +97,10 @@ export function countDue(opening: DrillOpening, now: number): number {
  */
 export function planDrill(openings: DrillOpening[], opts: PlanOptions): DrillPlan {
   const chosenPool = opts.openingIds ? openings.filter((o) => opts.openingIds!.includes(o.id)) : openings;
-  const pool = chosenPool.map(trainedView);
+  const pool = chosenPool.map((o) => {
+    const only = opts.onlyNodes?.get(o.id);
+    return trainedView(only ? restrictToNodes(o, only) : o);
+  });
   let newAllowance = opts.practice ? Infinity : Math.max(0, opts.newPerDay - opts.newDoneToday);
   const isReview = (c: DrillCard) => (opts.practice ? !isNewCard(c.state) : isDueToday(c, opts.now));
 

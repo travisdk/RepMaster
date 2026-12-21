@@ -10,6 +10,7 @@ import { arrowVisible, attempt, autoStep, back, isLearned, learnTiming, nextRoun
 import type { FlowMove } from '../core/learnFlow';
 import { matchByMoves } from '../core/matching';
 import { buildLines, fensAlong } from '../core/tree';
+import { lineStatus, summarizeLine } from '../core/lineOverview';
 import { isGentle, judgeMove } from '../core/moveJudge';
 import type { MoveVerdict } from '../core/moveJudge';
 import { trainableNodeIds } from '../core/repertoireChoice';
@@ -110,6 +111,8 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   const [learnedLines, setLearnedLines] = useState(data.learned);
   const [meetNote, setMeetNote] = useState(false);
   const [showModel, setShowModel] = useState(false);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const summaries = useMemo(() => lines.map((l) => summarizeLine(tree, l)), [lines, tree]);
   const marking = useRef(false);
   const nextRef = useRef<HTMLButtonElement>(null);
   const flip = useFlip(row.color);
@@ -247,16 +250,17 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
     setMsg(undefined);
     setFlow((f) => back(movesRef.current, f));
   };
+  /** Opens line `n` from where it leaves the line before it, the same way "Next line" does. */
+  const openLine = (n: number) => {
+    setLineIdx(n);
+    setFlow(startLine(movesOf(n), { from: lines[n]!.newFrom, passes: settings.learnPasses }));
+    setAddedNow(null);
+    setMsg(undefined);
+    setOverviewOpen(false);
+  };
   const nextLine = () => {
-    if (lineIdx < lines.length - 1) {
-      const n = lineIdx + 1;
-      setLineIdx(n);
-      setFlow(startLine(movesOf(n), { from: lines[n]!.newFrom, passes: settings.learnPasses }));
-      setAddedNow(null);
-      setMsg(undefined);
-    } else {
-      onDone();
-    }
+    if (lineIdx < lines.length - 1) openLine(lineIdx + 1);
+    else onDone();
   };
   const done = flow.status === 'done';
   // a finished line hands the focus to "Next line", so Enter works with a screen reader too
@@ -264,7 +268,17 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
     if (done) nextRef.current?.focus({ preventScroll: true });
   }, [done]);
 
-  useKeys({ ArrowLeft: goBack, Escape: onDone, ArrowRight: () => done && nextLine(), Enter: () => done && nextLine(), ' ': () => done && nextLine() }, [flow, lineIdx]);
+  // while the list of lines is open, the keys belong to it: Escape closes the list, the lesson keys wait
+  useKeys(
+    {
+      ArrowLeft: () => !overviewOpen && goBack(),
+      Escape: () => (overviewOpen ? setOverviewOpen(false) : onDone()),
+      ArrowRight: () => !overviewOpen && done && nextLine(),
+      Enter: () => !overviewOpen && done && nextLine(),
+      ' ': () => !overviewOpen && done && nextLine(),
+    },
+    [flow, lineIdx, overviewOpen],
+  );
 
   // at the end of a line that real games go on from: offer to build on (in the background, never in the way)
   const ext = useSuggestion(row, tree, nodes.at(-1), done);
@@ -418,11 +432,40 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
                 </button>
               )}
             </div>
-            {!done && (
-              <button className="link-button" onClick={nextLine} data-testid="learn-skip">
-                {t('learnSkip')}
-              </button>
-            )}
+            <div className="action-links">
+              {!done && (
+                <button className="link-button" onClick={nextLine} data-testid="learn-skip">
+                  {t('learnSkip')}
+                </button>
+              )}
+              <div className="line-overview-wrap">
+                <button className="link-button" onClick={() => setOverviewOpen((v) => !v)} aria-expanded={overviewOpen} aria-controls="line-overview" data-testid="learn-lines-toggle">
+                  {t('allLines', { n: lines.length })}
+                </button>
+                {overviewOpen && (
+                  <ul id="line-overview" className="line-overview" data-testid="line-overview" aria-label={t('allLines', { n: lines.length })}>
+                    {summaries.map((s, i) => {
+                      const status = lineStatus(learnedLines.has(lines[i]!.nodes.at(-1)!), i === lineIdx);
+                      const label = t(status === 'learned' ? 'lineLearned' : status === 'current' ? 'lineCurrent' : 'lineStatusNew');
+                      return (
+                        <li key={i}>
+                          <button className="line-row" data-testid="line-row" data-index={i} data-status={status} aria-current={i === lineIdx ? 'true' : undefined} title={s.full} onClick={() => openLine(i)}>
+                            <span className="line-mark" aria-hidden>
+                              {status === 'learned' ? '✓' : status === 'current' ? '▶' : '·'}
+                            </span>
+                            <span className="line-text">
+                              {s.note && <span className="line-note muted">{s.note}</span>}
+                              <span className="line-moves">{s.short}</span>
+                            </span>
+                            <span className="sr-only"> {label}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
             {done && isLast && (
               <button className="btn ghost" onClick={() => go({ name: 'drill', ids: [id] })} data-testid="start-drill">
                 {t('startDrill')}

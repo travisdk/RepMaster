@@ -43,7 +43,7 @@ export function Screen({ route }: { route: Route }) {
     case 'drill':
       return (
         <Fresh ids={route.ids}>
-          <DrillPage ids={route.ids} free={route.free} practice={route.practice} />
+          <DrillPage ids={route.ids} free={route.free} practice={route.practice} onlyNodes={route.onlyNodes} />
         </Fresh>
       );
     case 'build':

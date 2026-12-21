@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parseChapters } from '../../src/core/pgn';
-import { prepareCandidates, importCandidates } from '../../src/data/importer';
+import { prepareCandidates } from '../../src/data/importer';
 import { Repos } from '../../src/data/repositories';
 import { CARO_STUDY_PGN, SIMPLE_WHITE_PGN } from '../fixtures/pgn';
-import { realCatalog } from './helpers';
+import { realCatalog, importCandidates } from './helpers';
 import { memoryDb } from './nodeDriver';
 
 const NOW = Date.now();

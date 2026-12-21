@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DrillSession, findProblems, isDueToday, planDrill, setAsideMoves } from '../../src/core/drill';
+import { DrillSession, findProblems, isDueToday, planDrill, restrictToNodes, setAsideMoves } from '../../src/core/drill';
 import type { DrillCard, DrillOpening } from '../../src/core/drill';
 import { treeFromPgn } from '../../src/core/pgn';
 import { newCardState, reviewCard } from '../../src/core/srs';
-import { userMoves } from '../../src/core/tree';
+import { pathTo, userMoves } from '../../src/core/tree';
 
 const NOW = new Date('2026-03-10T10:00:00').getTime();
 const DAY = 86_400_000;
@@ -334,5 +334,32 @@ describe('the chosen move in drill', () => {
     // Bb5 is not set aside in this setup, but only the chosen move (the first) is asked and right
     const out = s.answer('Bb5', 1000, NOW);
     expect(out.correct).toBe(false);
+  });
+});
+
+describe('drill of the lines picked on the opening page', () => {
+  it('asks only the moves of the picked nodes; without a pick all moves are asked', () => {
+    const o = makeOpening();
+    expect(planDrill([o], { now: NOW, newPerDay: 50, newDoneToday: 0 }).totalNew).toBe(6);
+
+    // the line 3. Bb5 a6 4. Ba4 (with the shared start e4 Nf3 and the moves of the picked line)
+    const picked = new Set(pathTo(o.tree, idOf(o, 'Ba4')));
+    const p = planDrill([o], { now: NOW, newPerDay: 50, newDoneToday: 0, onlyNodes: new Map([[o.id, picked]]) });
+    const asked = p.items.flatMap((i) => [...i.ask]).map((id) => o.tree.nodes[id]!.san).sort();
+    expect(asked).toEqual(['Ba4', 'Bb5', 'Nf3', 'e4']);
+    expect(p.totalNew).toBe(4);
+  });
+
+  it('a pick for another opening leaves this one alone', () => {
+    const o = makeOpening(1);
+    const p = planDrill([o], { now: NOW, newPerDay: 50, newDoneToday: 0, onlyNodes: new Map([[2, new Set([idOf(o, 'Ba4')])]]) });
+    expect(p.totalNew).toBe(6);
+  });
+
+  it('restrictToNodes keeps the cards of the given nodes and does not change the opening', () => {
+    const o = makeOpening();
+    const r = restrictToNodes(o, new Set([idOf(o, 'e4'), idOf(o, 'c3')]));
+    expect([...r.cards.keys()].map((id) => o.tree.nodes[id]!.san).sort()).toEqual(['c3', 'e4']);
+    expect(o.cards.size).toBe(6);
   });
 });

@@ -241,6 +241,18 @@ input[type='range'] { accent-color: var(--accent); width: 14rem; }
 /* The action line (Learn and Drill) */
 .action-line { position: sticky; bottom: 0; z-index: 3; display: grid; gap: 0.4rem; justify-items: stretch; background: var(--bg); padding: 0.6rem 0 0.8rem; box-shadow: 0 -10px 12px -12px rgba(30, 40, 30, 0.45); }
 .action-line .link-button { justify-self: start; }
+.action-links { display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; align-items: center; }
+/* the list of lines floats above the action line (which is positioned), so opening it moves nothing else */
+.line-overview-wrap { position: static; }
+.line-overview { position: absolute; bottom: calc(100% + 0.4rem); left: 0; z-index: 5; width: min(34rem, 100%); max-height: min(60vh, 26rem); overflow-y: auto; margin: 0; padding: 0.35rem; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); }
+.line-row { display: flex; align-items: baseline; gap: 0.6rem; width: 100%; padding: 0.5rem 0.6rem; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.line-row:hover, .line-row:focus-visible { background: var(--accent-soft); }
+.line-row[aria-current='true'] { font-weight: 600; }
+.line-row[data-status='learned'] .line-mark { color: var(--accent, #3d7a58); }
+.line-mark { flex: none; width: 1.1rem; text-align: center; }
+.line-text { display: grid; gap: 0.1rem; min-width: 0; }
+.line-note { font-size: 0.85rem; overflow-wrap: anywhere; }
+.line-moves { overflow-wrap: anywhere; }
 /* Stacked columns: the right column starts below the fold, and a sticky element cannot leave its containing block. So
    the column is made transparent and the action line sticks within the whole lesson, which starts at the top of the page. */
 @media (max-width: 900px) {
@@ -477,6 +489,7 @@ button.danger:has(> .trash-icon) { display: inline-flex; align-items: center; ju
 .variations h2 { font-size: 0.95rem; margin: 0 0 0.3rem; }
 
 .cleanup-body { display: flex; gap: 1.25rem; align-items: flex-start; flex-wrap: wrap; }
+.cleanup-body .mini { width: min(15rem, 100%); flex: none; }
 .cleanup-options { list-style: none; margin: 0; padding: 0; }
 .cleanup-options li { margin: 0.5rem 0; display: flex; align-items: center; gap: 0.5rem; }
 .line-status-list { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.3rem; }

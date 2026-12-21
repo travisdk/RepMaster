@@ -22,6 +22,16 @@ describe('the pages kept behind the one on screen', () => {
     expect(resumeRoute<Route>(pages, { name: 'play' })).toEqual({ name: 'play' });
   });
 
+  it('the build guide is one page however it is opened: the one in progress', () => {
+    const fromGroup: Route = { name: 'build', path: ['Italian Game'], color: 'white' };
+    const pages = visit({ name: 'home' }, fromGroup, { name: 'settings' }, { name: 'build' });
+    expect(names(pages)).toEqual(['home', 'build', 'settings']);
+    expect(pageKey(fromGroup)).toBe(pageKey({ name: 'build' }));
+    // kept without an opening: the guide asks for nothing when it is shown again
+    expect(pages.find((p) => p.route.name === 'build')!.route).toEqual({ name: 'build' });
+    expect(resumeRoute<Route>(pages, { name: 'build' })).toEqual({ name: 'build' });
+  });
+
   it('drops a finished page once it is left, not while it is on screen', () => {
     let pages = visit({ name: 'home' }, { name: 'drill' });
     pages = pages.map((p) => (p.route.name === 'drill' ? { ...p, done: true } : p));

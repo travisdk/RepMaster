@@ -240,10 +240,10 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
         </header>
         <GameSyncPrompt />
         {pages.map((p) => (
-          // each page sees its own address, also while another one is on screen
-          <AppContext.Provider key={p.key} value={{ ...ctx, route: p.route }}>
+          // each page sees its own address, also while another one is on screen; the page on screen sees the address it was opened at
+          <AppContext.Provider key={p.key} value={{ ...ctx, route: p.key === currentKey ? route : p.route }}>
             <PageSlot shown={p.key === currentKey} scroll={scrolls.current.get(p.key) ?? 0} onDone={(done) => setPageDone(p.key, done)}>
-              <Screen route={p.route} />
+              <Screen route={p.key === currentKey ? route : p.route} />
             </PageSlot>
           </AppContext.Provider>
         ))}

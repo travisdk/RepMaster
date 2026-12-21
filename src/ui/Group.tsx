@@ -9,7 +9,10 @@ import { barScale, isAuthRequired, outcomeShares, studySearchUrl, authorUrl } fr
 import { isStillSearching } from '../core/priority';
 import type { ExplorerResult } from '../core/lichess';
 import { parseChapters } from '../core/pgn';
-import { importCandidates, prepareCandidates } from '../data/importer';
+import { commitImport, planImport, prepareCandidates } from '../data/importer';
+import type { ClashChoice, ImportResult, PlannedOpening } from '../data/importer';
+import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
+import type { ClashItem } from './sameOpeningUi';
 import type { StoredChapter } from '../data/repositories';
 import { useApp } from './app';
 import { usePageShown } from './keepAlive';
@@ -137,6 +140,10 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
   const [busy, setBusy] = useState<string | null>(null);
   /** After a study is added: how many positions have several moves for the user (the notice is shown first). */
   const [notice, setNotice] = useState<{ next: number; count: number } | undefined>();
+  /** The study is the same opening as one the user has: the user chooses before anything is saved. */
+  const [clash, setClash] = useState<{ planned: PlannedOpening[]; choices: Record<number, ClashChoice | undefined> } | undefined>();
+  /** Lines were added to an opening the user has: the receipt comes first. */
+  const [merged, setMerged] = useState<{ result: ImportResult; next: number } | undefined>();
 
   const { data: chapters } = useAsync(async () => {
     const ids = catalog.openings.filter((o) => isUnder(pathOf(o), path)).map((o) => o.id);
@@ -150,19 +157,65 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
     try {
       const parsed = parseChapters(ch.pgn);
       const cands = forceColor(prepareCandidates(catalog, parsed), color);
-      const { ids, alternatives } = await importCandidates(
-        repos,
-        cands,
-        { kind: 'chapter', studyId: ch.studyId, studyTitle: ch.studyTitle, author: ch.author },
-        Date.now(),
-      );
-      bump();
-      if (ids[0] === undefined) return;
-      if (alternatives > 0) setNotice({ next: ids[0], count: alternatives });
-      else go({ name: 'learn', id: ids[0] });
+      const planned = await planImport(repos, catalog, cands, { kind: 'chapter', studyId: ch.studyId, studyTitle: ch.studyTitle, author: ch.author });
+      if (planned.some((p) => p.twin)) {
+        setClash({ planned, choices: {} });
+        return;
+      }
+      await saveImport(planned, []);
     } finally {
       setBusy(null);
     }
+  }
+
+  async function saveImport(planned: PlannedOpening[], choices: (ClashChoice | undefined)[]) {
+    const result = await commitImport(repos, planned, choices, Date.now());
+    bump();
+    const next = result.ids[0];
+    if (next === undefined) return;
+    if (result.merged.length > 0) setMerged({ result, next });
+    else if (result.alternatives > 0) setNotice({ next, count: result.alternatives });
+    else go({ name: 'learn', id: next });
+  }
+
+  if (clash) {
+    const items: ClashItem[] = clash.planned.flatMap((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship }] : []));
+    return (
+      <section aria-labelledby="studies-h">
+        <h2 id="studies-h">{t('dupTitle')}</h2>
+        <DuplicateChoice
+          items={items}
+          choices={clash.choices}
+          onChoose={(index, choice) => setClash((c) => c && { ...c, choices: { ...c.choices, [index]: choice } })}
+          onConfirm={() => {
+            const c = clash;
+            setClash(undefined);
+            void saveImport(
+              c.planned,
+              c.planned.map((_, i) => c.choices[i]),
+            );
+          }}
+          onCancel={() => setClash(undefined)}
+        />
+      </section>
+    );
+  }
+
+  if (merged) {
+    return (
+      <section aria-labelledby="studies-h">
+        <h2 id="studies-h">{t('mergeReceiptTitle')}</h2>
+        <MergeReceipt
+          results={merged.result.merged.map((m) => ({ name: m.name, result: m.result }))}
+          onContinue={() => {
+            const m = merged;
+            setMerged(undefined);
+            if (m.result.alternatives > 0) setNotice({ next: m.next, count: m.result.alternatives });
+            else go({ name: 'learn', id: m.next });
+          }}
+        />
+      </section>
+    );
   }
 
   return (

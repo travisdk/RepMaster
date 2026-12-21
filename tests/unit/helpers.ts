@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildCatalog, parseTsv } from '../../src/core/catalog';
+import { commitImport, planImport } from '../../src/data/importer';
+import type { ClashChoice, ImportCandidate, ImportSource } from '../../src/data/importer';
+import type { Repos } from '../../src/data/repositories';
 
 let cached: ReturnType<typeof buildCatalog> | undefined;
 
@@ -23,3 +26,17 @@ export const SMALL_TSV = [
   'C50\tItalian Game\t1. e4 e5 2. Nf3 Nc6 3. Bc4',
   'C50\tItalian Game: Giuoco Piano\t1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5',
 ].join('\n');
+
+/**
+ * Plan and save in one go, as a test needs it. An opening the user already has is not merged here: the new one is saved
+ * as a separate opening (the choice the user makes in the app is tested in its own tests).
+ */
+export async function importCandidates(repos: Repos, cands: ImportCandidate[], source: ImportSource, now: number) {
+  const planned = await planImport(repos, realCatalog(), cands, source);
+  return commitImport(
+    repos,
+    planned,
+    planned.map((): ClashChoice => 'separate'),
+    now,
+  );
+}

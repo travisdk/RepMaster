@@ -3,7 +3,11 @@ import { pathOf, recognizeAlong } from '../core/catalog';
 import { matchByMoves } from '../core/matching';
 import { otherColor } from '../core/colors';
 import { hasPuzzles } from '../data/puzzleStore';
-import { fensAlong } from '../core/tree';
+import { buildLines, fensAlong } from '../core/tree';
+import { trainableNodeIds } from '../core/repertoireChoice';
+import { summarizeLine } from '../core/lineOverview';
+import { planDrill } from '../core/drill';
+import type { DrillOpening } from '../core/drill';
 import { useApp } from './app';
 import { Board } from './Board';
 import { ExternalLink, Page, ProgressBar, YouAreIn } from './components';
@@ -35,6 +39,8 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const [duplicate, setDuplicate] = useState(false);
   // the line whose model games are open (looked up only when opened)
   const [modelOpen, setModelOpen] = useState<number | undefined>();
+  // the lines left out of the drill (by their index in the list); none left out = all lines are trained
+  const [left, setLeft] = useState<Set<number>>(() => new Set());
   const { data } = useAsync(async () => {
     const row = await repos.openings.get(id);
     if (!row) return undefined;
@@ -42,7 +48,7 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
     const stats = (await repos.openings.stats(Date.now())).get(id);
     const newToday = await repos.cards.newStartedToday(Date.now());
     const [drillOpening] = tree ? await repos.cards.loadAll([row], new Map([[id, tree]])) : [];
-    return { row, tree, stats, newToday, lines: drillOpening ? lineStatuses(drillOpening) : [] };
+    return { row, tree, stats, newToday, lines: drillOpening ? lineStatuses(drillOpening) : [], drillOpening };
   }, [id, version]);
 
   const flip = useFlip(data?.row.color ?? 'white');
@@ -66,6 +72,18 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const newColor = otherColor(row.color);
   const colorWord = (c: 'white' | 'black') => t(c === 'white' ? 'whiteLc' : 'blackLc');
   const trainable = (stats?.dueToday ?? 0) + Math.min(stats?.newCards ?? 0, Math.max(0, settings.newPerDay - data.newToday));
+  // the lines of the list, in the same order as lineStatuses; the drill asks only the moves of the lines not left out
+  const lines = buildLines(tree, trainableNodeIds(tree));
+  const summaries = lines.map((l) => summarizeLine(tree, l));
+  const restricted = left.size > 0;
+  const pickedNodes = new Set(lines.filter((_, i) => !left.has(i)).flatMap((l) => l.nodes));
+  const pickedCount = lines.length - left.size;
+  const pickedDue = restricted
+    ? (() => {
+        const plan = planDrill([data.drillOpening as DrillOpening], { now: Date.now(), newPerDay: settings.newPerDay, newDoneToday: data.newToday, onlyNodes: new Map([[id, pickedNodes]]) });
+        return plan.totalReviews + plan.totalNew;
+      })()
+    : trainable;
 
   return (
     <Page
@@ -97,9 +115,14 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
               <span>{t('phaseLearn')}</span>
               <small>{t('phaseLearnHint')}</small>
             </button>
-            <button className="btn primary huge" disabled={trainable === 0 && !stats?.learned} onClick={() => go({ name: 'drill', ids: [id], practice: trainable === 0 })} data-testid="phase-drill">
+            <button
+              className="btn primary huge"
+              disabled={pickedCount === 0 || (pickedDue === 0 && !stats?.learned)}
+              onClick={() => go({ name: 'drill', ids: [id], practice: pickedDue === 0, onlyNodes: restricted ? [...pickedNodes] : undefined })}
+              data-testid="phase-drill"
+            >
               <span>{t('phaseDrill')}</span>
-              <small>{trainable > 0 ? t('dueCount', { n: trainable }) : stats?.learned ? t('practiseAnytime') : t('nothingDueShort')}</small>
+              <small>{pickedDue > 0 ? t('dueCount', { n: pickedDue }) : stats?.learned ? t('practiseAnytime') : t('nothingDueShort')}</small>
             </button>
             {family && hasPuzzles(family) && (
               <button className="btn huge" onClick={() => go({ name: 'tactics', openingId: id })} data-testid="phase-tactics">
@@ -123,6 +146,22 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
             <ul className="line-status-list">
               {data.lines.map((l, i) => (
                 <li key={i} data-testid="line-item">
+                  <label className="check line-pick">
+                    <input
+                      type="checkbox"
+                      checked={!left.has(i)}
+                      onChange={(e) =>
+                        setLeft((prev) => {
+                          const next = new Set(prev);
+                          if (e.target.checked) next.delete(i);
+                          else next.add(i);
+                          return next;
+                        })
+                      }
+                      data-testid="line-pick"
+                    />
+                    <span className="line-moves" title={summaries[i]?.full}>{summaries[i]?.short}</span>
+                  </label>
                   <span>{t('lineOf', { a: i + 1, b: data.lines.length })}</span>
                   <span className={`pill line-${l.status}`} data-status={l.status}>
                     {t(LINE_STATUS_KEY[l.status])}
@@ -135,6 +174,11 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
                 </li>
               ))}
             </ul>
+            {restricted && (
+              <p className="muted small" role="status" data-testid="lines-picked">
+                {t('practisingLines', { a: pickedCount, b: lines.length })}
+              </p>
+            )}
           </section>
           <CoverageSection row={row} tree={tree} />
           <OpeningConflicts id={row.id} tree={tree} />

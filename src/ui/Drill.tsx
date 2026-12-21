@@ -32,7 +32,7 @@ interface Loaded {
   tactics: PuzzleCardRow[];
 }
 
-export function DrillPage({ ids, free = false, practice = false }: { ids?: number[]; free?: boolean; practice?: boolean }) {
+export function DrillPage({ ids, free = false, practice = false, onlyNodes }: { ids?: number[]; free?: boolean; practice?: boolean; onlyNodes?: number[] }) {
   const { repos, settings, go, bump } = useApp();
   const [stage, setStage] = useState<'openings' | 'tactics'>('openings');
   const [gen, setGen] = useState(0);
@@ -47,7 +47,9 @@ export function DrillPage({ ids, free = false, practice = false }: { ids?: numbe
     }
     const openings = await repos.cards.loadAll(pool, trees);
     // lines are mixed, and some start in the middle: a new mix each time the session is opened
-    const plan = blendPlan(planDrill(openings, { now, newPerDay: free ? Infinity : settings.newPerDay, newDoneToday: await repos.cards.newStartedToday(now), practice }), seededRandom(Math.floor(Math.random() * 2 ** 32)));
+    // the lines picked on the opening page: only their moves are asked (one opening at a time)
+    const only = onlyNodes && ids?.length === 1 ? new Map([[ids[0]!, new Set(onlyNodes)]]) : undefined;
+    const plan = blendPlan(planDrill(openings, { now, newPerDay: free ? Infinity : settings.newPerDay, newDoneToday: await repos.cards.newStartedToday(now), practice, onlyNodes: only }), seededRandom(Math.floor(Math.random() * 2 ** 32)));
     let tactics: PuzzleCardRow[] = [];
     if (!ids && !free && !practice) {
       const due = await repos.puzzles.due(now);

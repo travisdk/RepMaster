@@ -1,13 +1,18 @@
 import type { Catalog } from '../core/catalog';
 import { matchChapter, suggestChapterSide } from '../core/matching';
+import { mergeTree } from '../core/mergeLine';
+import { treePositionKeys, uniqueOpeningName } from '../core/sameOpening';
 import type { SideWhy } from '../core/colors';
 import { buildTree, mergeTrees } from '../core/pgn';
 import type { ParsedChapter } from '../core/pgn';
-import { userMoves } from '../core/tree';
-import type { CatalogOpening, Color } from '../core/types';
+import { buildLines, userMoves } from '../core/tree';
+import type { CatalogOpening, Color, OpeningTree } from '../core/types';
 import { studyUrl } from '../core/lichess';
-import { findConflicts } from '../core/repertoireChoice';
-import type { Repos } from './repositories';
+import { findConflicts, trainableNodeIds } from '../core/repertoireChoice';
+import type { Repos, UserOpeningRow } from './repositories';
+import { factsOf, findTwin, mergeIntoOpening, namesIn } from './existingOpenings';
+import type { MergeResult } from './existingOpenings';
+import type { Kinship } from '../core/sameOpening';
 
 export interface ImportCandidate {
   chapter: ParsedChapter;
@@ -49,6 +54,16 @@ export function chapterEndFen(c: ImportCandidate): string {
   return tree.nodes[id]!.fen;
 }
 
+/**
+ * How many lines the chapter gives in Learn: the same count as Learn shows, from the side the user chose (or the
+ * side the chapter is set to by default, before a choice is made).
+ */
+export function chapterLineCount(c: ImportCandidate): number {
+  if (!c.chapter.supported) return 0;
+  const tree = buildTree(c.chapter.game, c.color ?? c.suggested ?? c.chapter.meta.orientation ?? 'white');
+  return tree ? buildLines(tree, trainableNodeIds(tree)).length : 0;
+}
+
 /** An import can be saved once something is picked and every picked chapter has a side the user chose. */
 export function canImport(cands: readonly ImportCandidate[]): boolean {
   const picked = cands.filter((c) => c.include);
@@ -69,23 +84,37 @@ export interface ImportSource {
   name?: string;
 }
 
+/** An opening an import would create, or add to. Nothing is saved until the user has chosen (see commitImport). */
+export interface PlannedOpening {
+  color: Color;
+  name: string;
+  catalogOpeningId: string | null;
+  kind: 'study' | 'chapter' | 'pgn';
+  studyId: string | null;
+  chapterId: string | null;
+  sourceUrl: string | null;
+  author: string | null;
+  tree: OpeningTree;
+  /** Positions where the study has several moves for the user: the first is chosen, the others are set aside. */
+  alternatives: number;
+  /** The same study or chapter is already here: it is used as it is. */
+  reuse?: UserOpeningRow;
+  /** The user already has the same opening (or a related one) in this colour. `canMerge`: its tree can take these moves. */
+  twin?: { row: UserOpeningRow; canMerge: boolean; kinship: Kinship };
+}
+
+/** What the user chose for an opening that is already there: add the new lines to it, or save a separate one. */
+export type ClashChoice = 'merge' | 'separate';
+
 /**
- * Create user openings from chosen chapters. Chapters of the same colour are merged into one
- * opening so a whole study becomes one card on the home screen (one per colour).
- * Where the study has several of the user's moves in one position, the first one (in the study) is chosen and the
- * others are set aside; `alternatives` counts those positions in the openings created here.
+ * Plan the openings for chosen chapters: one per colour, the chapters of that colour merged. Nothing is saved here.
+ * Where the same study or chapter is already here it is reused; where the same opening is already here (see
+ * kinshipOf) it is listed as a `twin` for the user to decide on.
  */
-export async function importCandidates(
-  repos: Repos,
-  candidates: ImportCandidate[],
-  source: ImportSource,
-  now: number,
-): Promise<{ ids: number[]; created: number; alternatives: number }> {
+export async function planImport(repos: Repos, catalog: Catalog, candidates: ImportCandidate[], source: ImportSource): Promise<PlannedOpening[]> {
   const picked = candidates.filter((c) => c.include);
   if (picked.some((c) => c.color === null)) throw new Error('Choose a side for every chapter first');
-  const ids: number[] = [];
-  let created = 0;
-  let alternatives = 0;
+  const out: PlannedOpening[] = [];
   const colors: Color[] = ['white', 'black'];
   const bothColors = colors.every((c) => picked.some((p) => p.color === c));
 
@@ -101,13 +130,6 @@ export async function importCandidates(
     const studyId = source.studyId ?? single?.chapter.meta.studyId ?? null;
     const kind = single && source.kind !== 'pgn' ? 'chapter' : source.kind;
 
-    // Same chapter or study again: reuse rather than duplicate.
-    const existing = await repos.openings.findBySource(kind, studyId, chapterId, color);
-    if (existing) {
-      ids.push(existing.id);
-      continue;
-    }
-
     let name = source.name?.trim();
     if (!name) {
       if (single) name = single.matched?.name ?? single.chapter.meta.name;
@@ -115,26 +137,83 @@ export async function importCandidates(
     }
     if (!single && bothColors) name += color === 'white' ? ' · White' : ' · Black';
 
-    const author = source.author ?? group[0]!.chapter.meta.annotator ?? null;
+    const base = {
+      color,
+      name,
+      catalogOpeningId: single?.matched?.id ?? null,
+      kind,
+      studyId,
+      chapterId,
+      sourceUrl: studyId ? studyUrl(studyId, chapterId ?? undefined) : null,
+      author: source.author ?? group[0]!.chapter.meta.annotator ?? null,
+      tree: merged,
+      alternatives: findConflicts(merged).length,
+    } satisfies PlannedOpening;
+
+    // Same chapter or study again: reuse rather than duplicate. Pasted text has no source of its own, so it is never reused.
+    const reuse = studyId || chapterId ? await repos.openings.findBySource(kind, studyId, chapterId, color) : undefined;
+    if (reuse) {
+      out.push({ ...base, reuse });
+      continue;
+    }
+    const twin = await findTwin(repos, catalog, factsOf(catalog, color, base.catalogOpeningId, merged.startFen, treePositionKeys(merged.nodes)));
+    out.push(twin ? { ...base, twin: { row: twin.opening.row, kinship: twin.kinship, canMerge: mergeTree(twin.opening.tree, merged) !== undefined } } : base);
+  }
+  return out;
+}
+
+/**
+ * Save a plan. A `twin` is merged into the user's opening when the choice is 'merge', otherwise saved as a separate
+ * opening with a name that no opening of that colour has. Every twin needs a choice.
+ */
+export async function commitImport(repos: Repos, planned: PlannedOpening[], choices: readonly (ClashChoice | undefined)[], now: number): Promise<ImportResult> {
+  const result: ImportResult = { ids: [], created: 0, alternatives: 0, merged: [] };
+  for (const [i, p] of planned.entries()) {
+    if (p.reuse) {
+      result.ids.push(p.reuse.id);
+      continue;
+    }
+    if (p.twin) {
+      const choice = choices[i];
+      if (!choice) throw new Error('Choose what to do with an opening that already exists first');
+      if (choice === 'merge' && p.twin.canMerge) {
+        const merge = await mergeIntoOpening(repos, p.twin.row.id, p.tree, now);
+        if (merge) {
+          result.ids.push(p.twin.row.id);
+          result.merged.push({ id: p.twin.row.id, name: p.twin.row.name, result: merge });
+          continue;
+        }
+      }
+    }
+    const name = uniqueOpeningName(p.name, await namesIn(repos, p.color));
     const id = await repos.openings.create(
       {
         name,
-        color,
-        catalogOpeningId: single?.matched?.id ?? null,
-        sourceKind: kind,
-        sourceStudyId: studyId,
-        sourceChapterId: chapterId,
-        sourceUrl: studyId ? studyUrl(studyId, chapterId ?? undefined) : null,
-        author,
+        color: p.color,
+        catalogOpeningId: p.catalogOpeningId,
+        sourceKind: p.kind,
+        sourceStudyId: p.studyId,
+        sourceChapterId: p.chapterId,
+        sourceUrl: p.sourceUrl,
+        author: p.author,
       },
-      merged,
+      p.tree,
       now,
     );
-    ids.push(id);
-    created++;
-    alternatives += findConflicts(merged).length;
+    result.ids.push(id);
+    result.created++;
+    result.alternatives += p.alternatives;
   }
-  return { ids, created, alternatives };
+  return result;
+}
+
+export interface ImportResult {
+  ids: number[];
+  created: number;
+  /** Positions with several moves for the user, in the openings created here. */
+  alternatives: number;
+  /** Openings the new lines were added to, with what that added. */
+  merged: { id: number; name: string; result: MergeResult }[];
 }
 
 /** Moves of a line that should become practice cards. */

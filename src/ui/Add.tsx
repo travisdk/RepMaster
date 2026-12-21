@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { lineText } from '../core/extend';
 import { isAuthRequired, isRateLimited, parseStudyUrl } from '../core/lichess';
 import { parseChapters } from '../core/pgn';
@@ -8,14 +8,16 @@ import { PackedNotSupported, readPgnParts } from '../core/libraryImport';
 import { buildLines } from '../core/tree';
 import type { OpeningTree } from '../core/types';
 import type { UserOpeningRow } from '../data/repositories';
-import { canImport, chapterEndFen, importCandidates, prepareCandidates } from '../data/importer';
-import type { ImportCandidate } from '../data/importer';
+import { canImport, chapterEndFen, chapterLineCount, commitImport, planImport, prepareCandidates } from '../data/importer';
+import type { ClashChoice, ImportCandidate, ImportResult, PlannedOpening } from '../data/importer';
 import { useApp } from './app';
 import { useClosePage } from './keepAlive';
 import { Page } from './components';
 import { ImportNotice } from './ImportNotice';
 import { SideChoice } from './color';
 import { ExtensionBox, loadSuggestion, useSuggestion } from './extendUi';
+import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
+import type { ClashItem } from './sameOpeningUi';
 import { LibraryImport } from './Library';
 import type { ImportSource } from './Library';
 
@@ -47,6 +49,10 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
   const [followAsk, setFollowAsk] = useState<{ author: string; next: number } | undefined>();
   const [receipt, setReceipt] = useState<{ next: number; row: UserOpeningRow; tree: OpeningTree; nodeId: number } | undefined>();
   const [notice, setNotice] = useState<{ next: number; count: number } | undefined>();
+  /** Openings the user already has that the import is the same as: the user chooses before anything is saved. */
+  const [clash, setClash] = useState<{ planned: PlannedOpening[]; choices: Record<number, ClashChoice | undefined> } | undefined>();
+  /** Lines that were added to an opening the user has: the receipt is shown before the next step. */
+  const [merged, setMerged] = useState<{ result: ImportResult; next: number } | undefined>();
   const seq = useRef(0);
 
   useEffect(() => {
@@ -143,17 +149,32 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
 
   async function add() {
     if (!loaded || chosen.length === 0) return;
-    const { ids, alternatives } = await importCandidates(
-      repos,
-      loaded.candidates,
-      { kind: loaded.kind, studyId: loaded.studyId, studyTitle: loaded.studyTitle, author: loaded.author, name: name || undefined },
-      Date.now(),
-    );
+    const planned = await planImport(repos, catalog, loaded.candidates, {
+      kind: loaded.kind,
+      studyId: loaded.studyId,
+      studyTitle: loaded.studyTitle,
+      author: loaded.author,
+      name: name || undefined,
+    });
+    if (planned.some((p) => p.twin)) {
+      setClash({ planned, choices: {} });
+      return;
+    }
+    await save(planned, []);
+  }
+
+  /** Saves the plan (with the user's choices where an opening was already there), then the receipt and the next step. */
+  async function save(planned: PlannedOpening[], choices: (ClashChoice | undefined)[]) {
+    const result = await commitImport(repos, planned, choices, Date.now());
     bump();
-    const next = ids[0];
+    const next = result.ids[0];
     if (next === undefined) return;
-    if (alternatives > 0) {
-      setNotice({ next, count: alternatives });
+    if (result.merged.length > 0) {
+      setMerged({ result, next });
+      return;
+    }
+    if (result.alternatives > 0) {
+      setNotice({ next, count: result.alternatives });
       return;
     }
     await afterImport(next);
@@ -192,6 +213,44 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
     } catch {
       return undefined;
     }
+  }
+
+  if (clash) {
+    const items: ClashItem[] = clash.planned.flatMap((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship }] : []));
+    return (
+      <Page title={t('dupTitle')}>
+        <DuplicateChoice
+          items={items}
+          choices={clash.choices}
+          onChoose={(index, choice) => setClash((c) => c && { ...c, choices: { ...c.choices, [index]: choice } })}
+          onConfirm={() => {
+            const c = clash;
+            setClash(undefined);
+            void save(
+              c.planned,
+              c.planned.map((_, i) => c.choices[i]),
+            );
+          }}
+          onCancel={() => setClash(undefined)}
+        />
+      </Page>
+    );
+  }
+
+  if (merged) {
+    return (
+      <Page title={t('mergeReceiptTitle')}>
+        <MergeReceipt
+          results={merged.result.merged.map((m) => ({ name: m.name, result: m.result }))}
+          onContinue={() => {
+            const m = merged;
+            setMerged(undefined);
+            if (m.result.alternatives > 0) setNotice({ next: m.next, count: m.result.alternatives });
+            else void afterImport(m.next);
+          }}
+        />
+      </Page>
+    );
   }
 
   if (notice) {
@@ -360,6 +419,7 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
                   <span>
                     <span className="chapter-title">{c.chapter.meta.name}</span>
                     {c.matched && <span className="muted small"> · {c.matched.name}</span>}
+                    {c.chapter.supported && <ChapterLines candidate={c} />}
                   </span>
                 </label>
                 {c.include && (
@@ -392,6 +452,13 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
 }
 
 /** What the user sees right after an import when the line is short or ends where real games go on. */
+/** How many lines a chapter gives in Learn, from the side chosen so far. */
+function ChapterLines({ candidate }: { candidate: ImportCandidate }) {
+  const { t } = useApp();
+  const n = useMemo(() => chapterLineCount(candidate), [candidate]);
+  return <span className="muted small" data-testid="chapter-lines"> · {t('linesCount', { n })}</span>;
+}
+
 function Receipt({ receipt, onContinue }: { receipt: { next: number; row: UserOpeningRow; tree: OpeningTree; nodeId: number }; onContinue: () => void }) {
   const { t, go } = useApp();
   const { row, tree, nodeId, next } = receipt;

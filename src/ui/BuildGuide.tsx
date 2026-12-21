@@ -6,13 +6,20 @@ import { COVERAGES, DEFAULT_SPEEDS, LEVELS, levelOf } from '../core/levels';
 import type { CoverageId, LevelId } from '../core/levels';
 import { isAuthRequired } from '../core/lichess';
 import { buildTree, parseChapters } from '../core/pgn';
-import { RepertoireBuilder, countUserMoves, preparedness, removeBranch } from '../core/repertoireBuilder';
+import { RepertoireBuilder, countUserMoves, preparedness, removeBranch, toOpeningTree } from '../core/repertoireBuilder';
 import type { BuildParams, BuiltNode, BuiltTree, Candidate } from '../core/repertoireBuilder';
 import { searchCatalog } from '../core/search';
 import type { Color, OpeningTree } from '../core/types';
 import { lookupWiki } from '../core/wikibooks';
 import { saveBuilt } from '../data/builtRepertoire';
 import type { BuildChoices } from '../data/builtRepertoire';
+import { factsOf, findTwin, mergeIntoOpening, namesIn } from '../data/existingOpenings';
+import type { MergeResult, StoredOpening } from '../data/existingOpenings';
+import type { Kinship } from '../core/sameOpening';
+import type { ClashChoice } from '../data/importer';
+import { treePositionKeys, uniqueOpeningName } from '../core/sameOpening';
+import { mergeTree } from '../core/mergeLine';
+import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
 import type { StoredChapter, UserOpeningRow } from '../data/repositories';
 import { loadWikiIndex } from '../data/wikibooks';
 import type { Key } from '../i18n';
@@ -33,7 +40,18 @@ export const COVERAGE_KEY: Record<CoverageId, { name: Key; hint: Key }> = {
 const SPEED_KEY: Record<string, Key> = { blitz: 'speedBlitz', rapid: 'speedRapid', classical: 'speedClassical' };
 
 type Base = { kind: 'chapter'; chapter: StoredChapter } | { kind: 'opening'; row: UserOpeningRow };
-type Phase = 'steps' | 'running' | 'preview' | 'cancelled' | 'empty' | 'error';
+type Phase = 'steps' | 'running' | 'preview' | 'cancelled' | 'empty' | 'error' | 'duplicate' | 'merged';
+
+/** An opening the user already has that this build is the same as, and what the user chose for it. */
+interface Clash {
+  twin: StoredOpening;
+  kinship: Kinship;
+  canMerge: boolean;
+  incoming: OpeningTree;
+  /** The name a separate opening would get. */
+  name: string;
+  choice?: ClashChoice;
+}
 
 export function BuildPage({ path: initialPath, color: initialColor }: { path?: string[]; color?: Color }) {
   const { catalog, repos, settings, setSetting, t, go, bump, engine, makeExplorer, auth, authState } = useApp();
@@ -54,14 +72,61 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
   const signal = useRef({ aborted: false });
   const paramsRef = useRef<BuildParams | undefined>(undefined);
   const builderRef = useRef<RepertoireBuilder | undefined>(undefined);
+  /** Counts the runs: the results of a run that was dropped for another opening are not shown. */
+  const runNo = useRef(0);
+  const [clash, setClash] = useState<Clash | undefined>();
+  const [merged, setMerged] = useState<{ result: MergeResult; name: string; next: number } | undefined>();
+  /** Another opening was asked for while this build is under way: the user is asked which to continue. */
+  const [ask, setAsk] = useState<{ path: string[]; color: Color } | undefined>();
   const level = levelOf(settings.playerLevel);
   const signedIn = authState.phase === 'in';
 
   const [query, setQuery] = useState('');
   const hits = useMemo(() => searchCatalog(catalog, query, 6), [catalog, query]);
 
+  /** A request for an opening or colour while this guide is under way: nothing is lost before the user says so. */
+  const requestKey = initialPath ? JSON.stringify([initialPath, initialColor ?? null]) : '';
+  useEffect(() => {
+    if (!initialPath) return; // "Build my repertoire" without an opening: the guide that is under way
+    const target = getGroup(catalog, initialPath);
+    if (!target) return;
+    const targetColor = initialColor ?? suggestColor(target.opening);
+    const sameNow = !!group && group.path.join('|') === initialPath.join('|') && (initialColor === undefined || initialColor === color);
+    if (sameNow) return;
+    if (!group) {
+      setPath(initialPath);
+      setColor(targetColor);
+      return;
+    }
+    setAsk({ path: initialPath, color: targetColor });
+    // only a new request starts this: the guide's own state is the one that counts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestKey]);
+
+  /** Starts again with another opening: the build under way is stopped, the user has been asked. */
+  function startOver(target: { path: string[]; color: Color }) {
+    signal.current.aborted = true;
+    runNo.current++;
+    setAsk(undefined);
+    setPath(target.path);
+    setColor(target.color);
+    setStep(1);
+    setBase(undefined);
+    setTree(undefined);
+    setName('');
+    setBusy(false);
+    setWaiting(false);
+    setProgress({ done: 0, pending: 0 });
+    setQuery('');
+    setPhase('steps');
+    builderRef.current = undefined;
+    paramsRef.current = undefined;
+  }
+
   async function run() {
     if (!group) return;
+    const mine = ++runNo.current;
+    const live = () => mine === runNo.current;
     signal.current = { aborted: false };
     setPhase('running');
     setProgress({ done: 0, pending: 1 });
@@ -75,13 +140,13 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
       } else if (base?.kind === 'opening') {
         baseTree = await repos.openings.getTree(base.row.id, color);
       }
-      const explorer = makeExplorer({ signal: signal.current, onWait: (ms) => setWaiting(ms > 0) });
+      const explorer = makeExplorer({ signal: signal.current, onWait: (ms) => live() && setWaiting(ms > 0) });
       const builder = new RepertoireBuilder({
         explorer,
         engine,
         wiki: (fen) => lookupWiki(wiki, fen)?.text,
         signal: signal.current,
-        onProgress: (p) => setProgress(p),
+        onProgress: (p) => live() && setProgress(p),
       });
       const params: BuildParams = {
         color,
@@ -93,6 +158,7 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
         base: baseTree,
       };
       const built = await builder.build(params);
+      if (!live()) return;
       builderRef.current = builder;
       paramsRef.current = params;
       if (built.nodes.length <= group.opening.moves.length + 1) {
@@ -103,6 +169,7 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
       setName(group.title);
       setPhase('preview');
     } catch (e) {
+      if (!live()) return;
       if (e instanceof Cancelled) setPhase('cancelled');
       else if (isAuthRequired(e)) setPhase('steps');
       else setPhase('error');
@@ -121,7 +188,23 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
     }
   }
 
+  /** Before saving: is the user's opening of this colour already the same one? Then the user chooses. */
   async function save() {
+    if (!tree || !group) return;
+    const incoming = toOpeningTree(tree);
+    const title = name.trim() || group.title;
+    const found = await findTwin(repos, catalog, factsOf(catalog, tree.color, group.opening.id, incoming.startFen, treePositionKeys(incoming.nodes)));
+    if (found) {
+      const twin = found.opening;
+      setClash({ twin, kinship: found.kinship, canMerge: mergeTree(twin.tree, incoming) !== undefined, incoming, name: title });
+      setPhase('duplicate');
+      return;
+    }
+    await saveSeparate(title);
+  }
+
+  /** Saves the build as an opening of its own; its name is unique among the openings of that colour. */
+  async function saveSeparate(title: string) {
     if (!tree || !group) return;
     const choices: BuildChoices = {
       path: group.path,
@@ -130,13 +213,78 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
       speeds,
       base: base?.kind === 'chapter' ? { kind: 'chapter', id: base.chapter.id, name: base.chapter.name } : base?.kind === 'opening' ? { kind: 'opening', id: String(base.row.id), name: base.row.name } : undefined,
     };
-    const id = await saveBuilt(repos, tree, { name: name.trim() || group.title, catalogOpeningId: group.opening.id, choices }, Date.now());
+    const unique = uniqueOpeningName(title, await namesIn(repos, tree.color));
+    const id = await saveBuilt(repos, tree, { name: unique, catalogOpeningId: group.opening.id, choices }, Date.now());
     bump();
     closePage();
     go({ name: 'learn', id });
   }
 
+  /** The new lines go into the opening the user already has. */
+  async function mergeNow(c: Clash) {
+    const result = await mergeIntoOpening(repos, c.twin.row.id, c.incoming, Date.now());
+    if (!result) {
+      setPhase('preview');
+      return;
+    }
+    bump();
+    setMerged({ result, name: c.twin.row.name, next: c.twin.row.id });
+    setPhase('merged');
+  }
+
   useEffect(() => () => void (signal.current.aborted = true), []);
+
+  // ------------------------------------------------------------ another opening asked for while this one is under way
+  if (ask) {
+    const current = group ? `${group.title} (${t(color === 'white' ? 'whiteLc' : 'blackLc')})` : '';
+    const next = `${getGroup(catalog, ask.path)?.title ?? ask.path.join(' · ')} (${t(ask.color === 'white' ? 'whiteLc' : 'blackLc')})`;
+    return (
+      <Page title={t('buildAskTitle')}>
+        <div className="panel narrow" data-testid="build-ask">
+          <p className="lead" data-testid="build-ask-text">
+            {t('buildAskQuestion', { name: current, next })}
+          </p>
+          <p className="actions">
+            <button className="btn primary huge" onClick={() => setAsk(undefined)} data-testid="build-ask-keep">
+              {t('buildAskKeep', { name: current })}
+            </button>
+            <button className="btn huge" onClick={() => startOver({ path: ask.path, color: ask.color })} data-testid="build-ask-restart">
+              {t('buildAskRestart', { next })}
+            </button>
+          </p>
+        </div>
+      </Page>
+    );
+  }
+
+  // ------------------------------------------------------------ the same opening is already here
+  if (phase === 'duplicate' && clash && tree) {
+    return (
+      <Page title={t('dupTitle')}>
+        <DuplicateChoice
+          items={[{ index: 0, name: clash.twin.row.name, next: clash.name, color: tree.color, canMerge: clash.canMerge, kinship: clash.kinship }]}
+          choices={{ 0: clash.choice }}
+          onChoose={(_, choice) => setClash((c) => c && { ...c, choice })}
+          onConfirm={() => void (clash.choice === 'merge' ? mergeNow(clash) : saveSeparate(clash.name))}
+          onCancel={() => setPhase('preview')}
+        />
+      </Page>
+    );
+  }
+
+  if (phase === 'merged' && merged) {
+    return (
+      <Page title={t('mergeReceiptTitle')}>
+        <MergeReceipt
+          results={[{ name: merged.name, result: merged.result }]}
+          onContinue={() => {
+            closePage();
+            go({ name: 'learn', id: merged.next });
+          }}
+        />
+      </Page>
+    );
+  }
 
   // ------------------------------------------------------------ running
   if (phase === 'running') {
