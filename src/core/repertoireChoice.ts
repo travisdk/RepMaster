@@ -102,7 +102,7 @@ export function normalizeChoices(tree: OpeningTree): { tree: OpeningTree; change
 
 /**
  * The nodes that are trained: the root's moves, and every node whose path from the root holds no move that is set
- * aside. Lines hanging below a set-aside move are not in the set.
+ * aside and no parked move. Lines hanging below a set-aside or parked move are not in the set.
  */
 export function trainableNodeIds(tree: OpeningTree): Set<number> {
   const out = new Set<number>();
@@ -113,7 +113,7 @@ export function trainableNodeIds(tree: OpeningTree): Set<number> {
     const id = stack.pop()!;
     for (const k of tree.nodes[id]!.children) {
       const child = tree.nodes[k]!;
-      if (isSetAside(child)) continue;
+      if (isSetAside(child) || child.parked) continue;
       out.add(k);
       stack.push(k);
     }

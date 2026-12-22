@@ -410,6 +410,16 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
         <section className="panel" data-testid="add-preview" aria-labelledby="chapters-h">
           <h2 id="chapters-h">{loaded.studyTitle ?? t('chaptersFound')}</h2>
           {loaded.author && <p className="muted">{t('by', { author: loaded.author })}</p>}
+          <div className="preview-bar" role="group" aria-label={t('previewBar')} data-testid="add-bar">
+            <button className="btn primary huge" disabled={!canImport(loaded.candidates)} onClick={() => void add()} data-testid="add-confirm">
+              {t('addToMine')}
+            </button>
+            {chosen.length > 0 && !canImport(loaded.candidates) && (
+              <p className="muted small" role="status" data-testid="side-needed">
+                {t('sideChooseFirst')}
+              </p>
+            )}
+          </div>
           {loaded.candidates.filter((c) => c.include).length <= 1 && <h3 className="side-heading">{t('sideQuestion')}</h3>}
           <ul className="import-list">
             {loaded.candidates.map((c, i) => (
@@ -436,14 +446,6 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
               <span>{t('nameOptional')}</span>
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder={chosen.length === 1 ? (chosen[0]!.matched?.name ?? chosen[0]!.chapter.meta.name) : (loaded.studyTitle ?? '')} />
             </label>
-          )}
-          <button className="btn primary huge" disabled={!canImport(loaded.candidates)} onClick={() => void add()} data-testid="add-confirm">
-            {t('addToMine')}
-          </button>
-          {chosen.length > 0 && !canImport(loaded.candidates) && (
-            <p className="muted small" role="status" data-testid="side-needed">
-              {t('sideChooseFirst')}
-            </p>
           )}
         </section>
       )}

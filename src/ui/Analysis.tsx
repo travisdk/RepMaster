@@ -447,6 +447,17 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
               <button className="btn ghost" onClick={() => { setPanel(panel === 'repertoire' ? 'none' : 'repertoire'); setAdded(undefined); }} data-testid="to-repertoire">
                 {t('addToRepertoire')}
               </button>
+              {tree.startFen === START_FEN && (
+                <button
+                  className="btn ghost"
+                  disabled={cur === 0}
+                  title={t('buildFromHereHint')}
+                  onClick={() => go({ name: 'build', ucis: ucis.slice(), color: flip.orientation })}
+                  data-testid="build-from-here"
+                >
+                  {t('buildFromHere')}
+                </button>
+              )}
             </div>
             {note && (
               <p className="muted" role="status" data-testid="an-note">

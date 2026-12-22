@@ -1,28 +1,23 @@
 import { useState } from 'react';
+import type { Key } from '../i18n';
 import { pathOf, recognizeAlong } from '../core/catalog';
 import { matchByMoves } from '../core/matching';
 import { otherColor } from '../core/colors';
 import { hasPuzzles } from '../data/puzzleStore';
-import { buildLines, fensAlong } from '../core/tree';
+import { buildLines, fensAlong, pathTo } from '../core/tree';
 import { trainableNodeIds } from '../core/repertoireChoice';
-import { summarizeLine } from '../core/lineOverview';
+import { lineText } from '../core/extend';
+import { isParkedNode, linesThrough, parkedTops, subtreeIds } from '../core/branches';
+import { defaultSelection, linesPassing, moveMark, nodesOf } from '../core/treeView';
 import { planDrill } from '../core/drill';
-import type { DrillOpening } from '../core/drill';
+import type { DrillCard, DrillOpening } from '../core/drill';
 import { useApp } from './app';
 import { Board } from './Board';
 import { ExternalLink, Page, ProgressBar, YouAreIn } from './components';
 import { useAsync } from './hooks';
-import { lineStatuses } from '../core/dailyPlan';
-import type { LineStatus } from '../core/dailyPlan';
-
-const LINE_STATUS_KEY: Record<LineStatus, 'lineNew' | 'lineLearning' | 'lineStuck' | 'lineKnown'> = {
-  new: 'lineNew',
-  learning: 'lineLearning',
-  stuck: 'lineStuck',
-  known: 'lineKnown',
-};
 import { authorUrl } from '../core/lichess';
 import { GapsSection } from './Gaps';
+import { NotationTree } from './MoveTree';
 import { BoardBar, useFlip } from './color';
 import { CoverageSection } from './extendUi';
 import { OpeningConflicts } from './CleanUp';
@@ -37,10 +32,15 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const { repos, catalog, t, go, bump, version, settings } = useApp();
   const [switching, setSwitching] = useState(switchColor ?? false);
   const [duplicate, setDuplicate] = useState(false);
-  // the line whose model games are open (looked up only when opened)
-  const [modelOpen, setModelOpen] = useState<number | undefined>();
-  // the lines left out of the drill (by their index in the list); none left out = all lines are trained
-  const [left, setLeft] = useState<Set<number>>(() => new Set());
+  // the move the tree has selected (and the board shows); none = the default, the end of the main line
+  const [selected, setSelected] = useState<number | undefined>();
+  // the branches the tree opens: the alternatives not in this set are folded
+  const [open, setOpen] = useState<Set<number>>(() => new Set());
+  // the selected branch's deletion waits for the user's confirmation
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [masters, setMasters] = useState(false);
+  /** A count with its word: "1 move", "3 moves". */
+  const plural = (n: number, many: Key, one: Key) => (n === 1 ? t(one) : t(many, { n }));
   const { data } = useAsync(async () => {
     const row = await repos.openings.get(id);
     if (!row) return undefined;
@@ -48,7 +48,8 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
     const stats = (await repos.openings.stats(Date.now())).get(id);
     const newToday = await repos.cards.newStartedToday(Date.now());
     const [drillOpening] = tree ? await repos.cards.loadAll([row], new Map([[id, tree]])) : [];
-    return { row, tree, stats, newToday, lines: drillOpening ? lineStatuses(drillOpening) : [], drillOpening };
+    const learned = await repos.openings.learnedLines(id);
+    return { row, tree, stats, newToday, drillOpening, learned };
   }, [id, version]);
 
   const flip = useFlip(data?.row.color ?? 'white');
@@ -56,39 +57,69 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const { row, tree, stats } = data;
   if (!tree) return <Page title={t('notFound')}>{null}</Page>;
 
-  // show the main line a few moves in, so the board is not just the start position
-  let node = 0;
-  const mainLine: number[] = [];
-  while (tree.nodes[node]!.children[0] !== undefined) {
-    node = tree.nodes[node]!.children[0]!;
-    mainLine.push(node);
-  }
-  const shown = mainLine.slice(0, 8);
-  const fens = fensAlong(tree, shown);
+  const cards: ReadonlyMap<number, DrillCard> = data.drillOpening?.cards ?? new Map();
+  const sel = selected !== undefined && tree.nodes[selected] ? selected : defaultSelection(tree);
+  const shownIds = pathTo(tree, sel);
+  const fens = fensAlong(tree, shownIds);
   const opening = recognizeAlong(catalog, fens);
-  const lastNode = shown.at(-1);
+  const lastNode = shownIds.at(-1);
   const catalogOpening = (row.catalogOpeningId ? catalog.byId.get(row.catalogOpeningId) : undefined) ?? matchByMoves(catalog, tree);
   const family = catalogOpening ? pathOf(catalogOpening)[0] : undefined;
   const newColor = otherColor(row.color);
   const colorWord = (c: 'white' | 'black') => t(c === 'white' ? 'whiteLc' : 'blackLc');
   const trainable = (stats?.dueToday ?? 0) + Math.min(stats?.newCards ?? 0, Math.max(0, settings.newPerDay - data.newToday));
-  // the lines of the list, in the same order as lineStatuses; the drill asks only the moves of the lines not left out
   const lines = buildLines(tree, trainableNodeIds(tree));
-  const summaries = lines.map((l) => summarizeLine(tree, l));
-  const restricted = left.size > 0;
-  const pickedNodes = new Set(lines.filter((_, i) => !left.has(i)).flatMap((l) => l.nodes));
-  const pickedCount = lines.length - left.size;
-  const pickedDue = restricted
-    ? (() => {
-        const plan = planDrill([data.drillOpening as DrillOpening], { now: Date.now(), newPerDay: settings.newPerDay, newDoneToday: data.newToday, onlyNodes: new Map([[id, pickedNodes]]) });
-        return plan.totalReviews + plan.totalNew;
-      })()
-    : trainable;
+  const counts = linesThrough(tree);
+  const tops = parkedTops(tree);
+  // the lines through the selected move: what "Train this branch" asks
+  const branch = linesPassing(lines, sel);
+  const branchNodes = nodesOf(branch);
+  const branchDue =
+    sel === 0 || branch.length === 0
+      ? 0
+      : (() => {
+          const plan = planDrill([data.drillOpening as DrillOpening], { now: Date.now(), newPerDay: settings.newPerDay, newDoneToday: data.newToday, onlyNodes: new Map([[id, branchNodes]]) });
+          return plan.totalReviews + plan.totalNew;
+        })();
+  const own = sel !== 0 && tree.nodes[sel]!.parked === true;
+  // a move under a set-aside branch has nothing to set aside: only the branch above it can be taken back
+  const underParked = sel !== 0 && !own && isParkedNode(tree, sel);
+
+  /** Parks (sets aside) or takes back the branch at a move. Nothing is deleted; the views follow the new tree. */
+  async function park(nodeId: number, parked: boolean) {
+    await repos.openings.setParked(id, nodeId, parked);
+    bump();
+  }
+
+  /** Deletes the branch at a move for good. Ids are renumbered, so what the page remembers about the tree is cleared. */
+  async function remove(nodeId: number) {
+    await repos.openings.deleteBranch(id, nodeId);
+    setSelected(undefined);
+    setOpen(new Set());
+    setConfirmDelete(false);
+    bump();
+  }
+
+  /** Selects a move: the board shows it, and the branches on the way to it open. */
+  const select = (nodeId: number) => {
+    setSelected(nodeId);
+    setConfirmDelete(false);
+    setMasters(false);
+    setOpen((prev) => new Set([...prev, ...pathTo(tree, nodeId)]));
+  };
+
+  function toggle(nodeId: number) {
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }
 
   return (
     <Page
       title={row.name}
-      actions={<RemoveOpening id={id} onRemoved={() => go({ name: 'home' })} />}
       subtitle={
         <>
           {row.author && (
@@ -105,81 +136,151 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
       <div className="two-col">
         <div className="col-board">
           <BoardBar color={row.color} onChangeSide={row.sourceKind === 'built' ? undefined : () => { setSwitching(true); setDuplicate(false); document.querySelector('[data-testid="colour-section"]')?.scrollIntoView?.({ block: 'center' }); }} flip={flip.button} />
-          <Board fen={fens.at(-1)!} orientation={flip.orientation} animate={false} lastMove={lastNode ? [tree.nodes[lastNode]!.uci.slice(0, 2), tree.nodes[lastNode]!.uci.slice(2, 4)] : undefined} />
+          <Board fen={fens.at(-1)!} orientation={flip.orientation} animate={false} testId="opening-board" lastMove={lastNode ? [tree.nodes[lastNode]!.uci.slice(0, 2), tree.nodes[lastNode]!.uci.slice(2, 4)] : undefined} />
           <YouAreIn opening={opening} />
-          <PositionActions fen={fens.at(-1)!} startFen={tree.startFen} ucis={shown.map((id) => tree.nodes[id]!.uci)} />
         </div>
         <div className="col-side">
-          <div className="phases" data-testid="phases">
-            <button className="btn primary huge" onClick={() => go({ name: 'learn', id })} data-testid="phase-learn">
-              <span>{t('phaseLearn')}</span>
-              <small>{t('phaseLearnHint')}</small>
+          <div className="phase-row" data-testid="phases">
+            <button className="btn primary" onClick={() => go({ name: 'learn', id })} title={t('phaseLearnHint')} data-testid="phase-learn">
+              {t('phaseLearn')}
             </button>
             <button
-              className="btn primary huge"
-              disabled={pickedCount === 0 || (pickedDue === 0 && !stats?.learned)}
-              onClick={() => go({ name: 'drill', ids: [id], practice: pickedDue === 0, onlyNodes: restricted ? [...pickedNodes] : undefined })}
+              className="btn primary"
+              disabled={lines.length === 0 || (trainable === 0 && !stats?.learned)}
+              onClick={() => go({ name: 'drill', ids: [id], practice: trainable === 0 })}
+              title={trainable > 0 ? t('dueCount', { n: trainable }) : stats?.learned ? t('practiseAnytime') : t('nothingDueShort')}
               data-testid="phase-drill"
             >
-              <span>{t('phaseDrill')}</span>
-              <small>{pickedDue > 0 ? t('dueCount', { n: pickedDue }) : stats?.learned ? t('practiseAnytime') : t('nothingDueShort')}</small>
+              {t('phaseDrill')}
+              {trainable > 0 && <span className="phase-count">{trainable}</span>}
             </button>
             {family && hasPuzzles(family) && (
-              <button className="btn huge" onClick={() => go({ name: 'tactics', openingId: id })} data-testid="phase-tactics">
-                <span>{t('tactics')}</span>
-                <small>{t('tacticsFromOpening')}</small>
+              <button className="btn" onClick={() => go({ name: 'tactics', openingId: id })} title={t('tacticsFromOpening')} data-testid="phase-tactics">
+                {t('tactics')}
               </button>
             )}
-            <button className="btn huge" disabled title={t('comingSoon')} data-testid="phase-play">
-              <span>{t('phasePlay')}</span>
-              <small>{t('comingSoon')}</small>
+            <button className="btn" onClick={() => go({ name: 'play', openingId: id })} data-testid="phase-play">
+              {t('phasePlay')}
             </button>
           </div>
-          <section>
+          <div className="opening-progress">
             <ProgressBar value={stats && stats.totalMoves ? stats.memorised / stats.totalMoves : 0} label={t('progress')} />
-            <p className="muted">
+            <p className="muted small">
               {t('movesLearned', { a: stats?.learned ?? 0, b: stats?.totalMoves ?? 0 })} · {t('memorised', { n: stats?.memorised ?? 0 })}
             </p>
-          </section>
-          <section data-testid="line-statuses">
-            <h3>{t('linesHeading')}</h3>
-            <ul className="line-status-list">
-              {data.lines.map((l, i) => (
-                <li key={i} data-testid="line-item">
-                  <label className="check line-pick">
-                    <input
-                      type="checkbox"
-                      checked={!left.has(i)}
-                      onChange={(e) =>
-                        setLeft((prev) => {
-                          const next = new Set(prev);
-                          if (e.target.checked) next.delete(i);
-                          else next.add(i);
-                          return next;
-                        })
-                      }
-                      data-testid="line-pick"
-                    />
-                    <span className="line-moves" title={summaries[i]?.full}>{summaries[i]?.short}</span>
-                  </label>
-                  <span>{t('lineOf', { a: i + 1, b: data.lines.length })}</span>
-                  <span className={`pill line-${l.status}`} data-status={l.status}>
-                    {t(LINE_STATUS_KEY[l.status])}
-                  </span>
-                  <button className="link-button" onClick={() => setModelOpen(modelOpen === i ? undefined : i)} aria-expanded={modelOpen === i} data-testid="line-model">
-                    {t('modelTitle')}
-                  </button>
-                  <OwnGamesButton fen={tree.nodes[l.nodes.at(-1)!]!.fen} />
-                  {modelOpen === i && <ModelGamesPanel line={modelLineOf(tree, l.nodes)} color={row.color} />}
-                </li>
-              ))}
+          </div>
+
+          <section aria-labelledby="tree-h" className="tree-section" data-testid="opening-tree">
+            <h3 id="tree-h">{t('treeTitle')}</h3>
+            <p className="muted small">{t('treeHint')}</p>
+            {lines.length === 0 && tops.length > 0 && <p className="muted">{t('allParked')}</p>}
+            <NotationTree
+              tree={tree}
+              selected={sel}
+              onSelect={select}
+              open={open}
+              onToggle={toggle}
+              mark={(nid) => moveMark(tree, nid, cards)}
+              label={t('treeTitle')}
+            />
+            <ul className="tree-legend" aria-label={t('treeLegend')}>
+              <li>
+                <span className="nt-dot s-new" aria-hidden /> {t('treeNew')}
+              </li>
+              <li>
+                <span className="nt-dot s-learning" aria-hidden /> {t('treeLearning')}
+              </li>
+              <li>
+                <span className="nt-dot s-stuck" aria-hidden /> {t('treeStuck')}
+              </li>
+              <li>
+                <span className="nt-dot s-known" aria-hidden /> {t('treeKnown')}
+              </li>
+              <li>
+                <span className="nt-dot s-parked" aria-hidden /> {t('treeParked')}
+              </li>
+              <li className="muted">{t('treeLegendOpp')}</li>
             </ul>
-            {restricted && (
-              <p className="muted small" role="status" data-testid="lines-picked">
-                {t('practisingLines', { a: pickedCount, b: lines.length })}
+
+            {/* the actions for the selected move and everything below it; the ones that do not apply are not shown */}
+            <div className="tree-bar" data-testid="tree-bar">
+              <p className="tree-bar-name" data-testid="tree-name">
+                {sel === 0 ? t('treeStart') : lineText(tree, sel)}
               </p>
-            )}
+              <div className="tree-bar-actions">
+                <button className="btn primary small" onClick={() => go({ name: 'learn', id, focusNode: sel === 0 ? undefined : sel })} data-testid="tree-learn">
+                  {t('treeLearnFrom')}
+                </button>
+                {sel !== 0 && (
+                  <button
+                    className="btn primary small"
+                    disabled={branch.length === 0 || (branchDue === 0 && !stats?.learned)}
+                    onClick={() => go({ name: 'drill', ids: [id], practice: branchDue === 0, onlyNodes: [...branchNodes] })}
+                    data-testid="tree-train"
+                  >
+                    {t('treeTrainBranch')}
+                  </button>
+                )}
+                {sel !== 0 && !underParked && (
+                  <button className="btn ghost small" onClick={() => void park(sel, !own)} data-testid={own ? 'tree-restore' : 'tree-park'}>
+                    {own ? t('treeRestore') : t('treePark')}
+                  </button>
+                )}
+                {sel !== 0 &&
+                  (confirmDelete ? (
+                    <div className="tree-delete-ask" data-testid="tree-delete-ask">
+                      <span>
+                        {t('treeDeleteAsk', {
+                          moves: plural(subtreeIds(tree, sel).length, 'movesCount', 'movesCountOne'),
+                          lines: plural(counts[sel] ?? 0, 'linesCount', 'linesCountOne'),
+                        })}
+                      </span>
+                      <button className="btn danger small" onClick={() => void remove(sel)} data-testid="tree-delete-yes">
+                        {t('treeDeleteYes')}
+                      </button>
+                      <button className="btn ghost small" onClick={() => setConfirmDelete(false)} data-testid="tree-delete-no">
+                        {t('treeDeleteNo')}
+                      </button>
+                    </div>
+                  ) : (
+                    <button className="btn ghost small danger" onClick={() => setConfirmDelete(true)} data-testid="tree-delete">
+                      {t('treeDelete')}
+                    </button>
+                  ))}
+              </div>
+              <details className="tree-more" data-testid="tree-more">
+                <summary>{t('treeMore')}</summary>
+                <div className="tree-more-body">
+                  {sel !== 0 && (
+                    <button className="btn ghost small" onClick={() => setMasters((v) => !v)} aria-expanded={masters} data-testid="tree-masters">
+                      {t('treeMasters')}
+                    </button>
+                  )}
+                  {sel !== 0 && <OwnGamesButton fen={fens.at(-1)!} />}
+                  <PositionActions fen={fens.at(-1)!} startFen={tree.startFen} ucis={shownIds.map((i) => tree.nodes[i]!.uci)} />
+                  {masters && sel !== 0 && <ModelGamesPanel line={modelLineOf(tree, shownIds)} color={row.color} />}
+                </div>
+              </details>
+            </div>
           </section>
+
+          {tops.length > 0 && (
+            <details className="parked-section" data-testid="parked-section">
+              <summary>{t('parkedHeading', { n: tops.length })}</summary>
+              <p className="muted small">{t('parkedIntro')}</p>
+              <ul className="parked-list">
+                {tops.map((nid) => (
+                  <li key={nid} data-testid="parked-item">
+                    <span className="line-moves">{lineText(tree, nid)}</span>
+                    <span className="muted small">{counts[nid] === 1 ? t('linesCountOne') : t('linesCount', { n: counts[nid] ?? 0 })}</span>
+                    <button className="btn ghost small" onClick={() => void park(nid, false)} data-testid="parked-take">
+                      {t('parkedTake')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           <CoverageSection row={row} tree={tree} />
           <OpeningConflicts id={row.id} tree={tree} />
           <GapsSection row={row} tree={tree} />
@@ -228,6 +329,9 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
             )}
           </section>
           )}
+          <div className="remove-opening-row">
+            <RemoveOpening id={id} onRemoved={() => go({ name: 'home' })} />
+          </div>
         </div>
       </div>
     </Page>

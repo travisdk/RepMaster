@@ -1,4 +1,5 @@
 import type { MoveNotation } from '../core/figurines';
+import { linesThrough, pruneBranch, subtreeIds } from '../core/branches';
 import { ecoQuery } from '../core/eco';
 import { DEFAULT_NEW_PER_DAY, DEFAULT_RETENTION, PROBLEM_FAIL_COUNT, studyUrlBase } from './constants';
 import { INDEXER_MAX_STUDY_ATTEMPTS } from '../core/config';
@@ -122,7 +123,14 @@ const TRAINED_CARD = `EXISTS (SELECT 1 FROM move_node m WHERE m.user_opening_id 
 /** Role columns of a node: `main` is the chosen move (0 = set aside); `trained` follows it; no question is open. */
 function roleValues(n: MoveNodeData): SqlValue[] {
   const chosen = n.main === false ? 0 : 1;
-  return [chosen, chosen, 1];
+  return [chosen, chosen, 1, n.parked ? 1 : 0];
+}
+
+/** Columns of move_node written from a tree node, in the order `roleValues` and `nodeValues` give them. */
+const NODE_COLS = ['user_opening_id', 'idx', 'parent_idx', 'ply', 'san', 'uci', 'fen_before', 'fen', 'comment', 'shapes', 'is_user_move', 'source', 'main', 'trained', 'decided', 'parked'];
+
+function nodeValues(id: number, n: MoveNodeData): SqlValue[] {
+  return [id, n.id, n.parent, n.ply, n.san, n.uci, n.fenBefore, n.fen, n.comment, JSON.stringify(n.shapes), n.isUserMove ? 1 : 0, n.source ?? null, ...roleValues(n)];
 }
 
 async function insertRows(db: SqlDriver, table: string, cols: string[], rows: SqlValue[][], chunk = 40): Promise<void> {
@@ -428,23 +436,22 @@ export class OpeningRepo {
   /** Replace an opening's tree (used when the user re-imports an updated study). */
   async saveTree(id: number, tree: OpeningTree): Promise<void> {
     // The choices the user has made are kept where the new tree has the same position; the rest is decided below
-    const kept = new Map(
-      (await this.db.select<{ fen_before: string; uci: string }>(`SELECT fen_before, uci FROM move_node WHERE user_opening_id = ? AND is_user_move = 1 AND main = 1`, [id])).map(
-        (r) => [positionKey(r.fen_before), r.uci] as const,
-      ),
+    const stored = await this.db.select<{ fen_before: string; uci: string; is_user_move: number; main: number; parked: number }>(
+      `SELECT fen_before, uci, is_user_move, main, parked FROM move_node WHERE user_opening_id = ?`,
+      [id],
     );
+    const kept = new Map(stored.filter((r) => r.is_user_move === 1 && r.main === 1).map((r) => [positionKey(r.fen_before), r.uci] as const));
+    // a branch the user parked stays parked when an updated tree brings the same move back
+    const parkedMoves = new Set(stored.filter((r) => r.parked === 1).map((r) => `${positionKey(r.fen_before)}|${r.uci}`));
     await this.db.execute(`DELETE FROM move_node WHERE user_opening_id = ?`, [id]);
     // a move that already says whether it is chosen keeps that; a move without a role takes the kept choice
     const nodes = tree.nodes.map((n) => {
       const chosen = n.isUserMove && n.parent !== null && n.main === undefined ? kept.get(positionKey(n.fenBefore)) : undefined;
-      return chosen === undefined ? n : { ...n, main: n.uci === chosen };
+      const parked = n.parked ?? parkedMoves.has(`${positionKey(n.fenBefore)}|${n.uci}`);
+      const withRole = chosen === undefined ? n : { ...n, main: n.uci === chosen };
+      return withRole.parked === parked ? withRole : { ...withRole, parked };
     });
-    await insertRows(
-      this.db,
-      'move_node',
-      ['user_opening_id', 'idx', 'parent_idx', 'ply', 'san', 'uci', 'fen_before', 'fen', 'comment', 'shapes', 'is_user_move', 'source', 'main', 'trained', 'decided'],
-      nodes.map((n) => [id, n.id, n.parent, n.ply, n.san, n.uci, n.fenBefore, n.fen, n.comment, JSON.stringify(n.shapes), n.isUserMove ? 1 : 0, n.source ?? null, ...roleValues(n)]),
-    );
+    await insertRows(this.db, 'move_node', NODE_COLS, nodes.map((n) => nodeValues(id, n)));
     const fresh = nodes.filter((n) => n.isUserMove && n.parent !== null && n.main === undefined);
     await this.markNewAlternatives(id, fresh.map((n) => n.id));
     await this.syncTrained(id);
@@ -488,6 +495,7 @@ export class OpeningRepo {
       main: r.main === 1,
       trained: r.trained === 1,
       decided: r.decided === 1,
+      parked: r.parked === 1,
     }));
     for (const n of nodes) if (n.parent !== null) nodes[n.parent]?.children.push(n.id);
     // one chosen move per position, even where older data has more (repaired here, saved with the next choice)
@@ -527,12 +535,7 @@ export class OpeningRepo {
    */
   async appendNodes(id: number, nodes: MoveNodeData[]): Promise<void> {
     await this.db.execute(`DELETE FROM opening_coverage WHERE user_opening_id = ?`, [id]); // the tree changed
-    await insertRows(
-      this.db,
-      'move_node',
-      ['user_opening_id', 'idx', 'parent_idx', 'ply', 'san', 'uci', 'fen_before', 'fen', 'comment', 'shapes', 'is_user_move', 'source', 'main', 'trained', 'decided'],
-      nodes.map((n) => [id, n.id, n.parent, n.ply, n.san, n.uci, n.fenBefore, n.fen, n.comment, JSON.stringify(n.shapes), n.isUserMove ? 1 : 0, n.source ?? null, ...roleValues(n)]),
-    );
+    await insertRows(this.db, 'move_node', NODE_COLS, nodes.map((n) => nodeValues(id, n)));
     await this.markNewAlternatives(id, nodes.filter((n) => n.isUserMove && n.decided === undefined).map((n) => n.id));
     await this.syncTrained(id);
   }
@@ -579,12 +582,37 @@ export class OpeningRepo {
   }
 
   /**
+   * Park a branch (its top move) or take it back. Nothing is deleted: the cards, the review log and the learned lines
+   * of the branch stay, so taking it back gives back everything as it was.
+   */
+  async setParked(id: number, idx: number, parked: boolean): Promise<void> {
+    await this.db.execute(`UPDATE move_node SET parked = ? WHERE user_opening_id = ? AND idx = ?`, [parked ? 1 : 0, id, idx]);
+    await this.db.execute(`DELETE FROM opening_coverage WHERE user_opening_id = ?`, [id]); // the tree changed
+    await this.syncTrained(id);
+  }
+
+  /**
+   * Delete a branch for good: the move, everything below it, and their cards, review log and learned lines.
+   * The root of an opening cannot be deleted here. Returns how many moves and lines went, or undefined when refused.
+   */
+  async deleteBranch(id: number, nodeId: number): Promise<{ moves: number; lines: number } | undefined> {
+    const op = await this.get(id);
+    const tree = op ? await this.getTree(id, op.color) : undefined;
+    if (!tree || nodeId === 0 || !tree.nodes[nodeId]) return undefined;
+    const moves = subtreeIds(tree, nodeId).length;
+    const lines = linesThrough(tree)[nodeId] ?? 0;
+    const { tree: next, map } = pruneBranch(tree, nodeId);
+    await this.rewrite(id, next, map);
+    return { moves, lines };
+  }
+
+  /**
    * `trained` of every move follows the tree: a user move is trained unless it is set aside or hangs below a move
    * that is (the same rule as trainableNodeIds in core).
    */
   async syncTrained(id: number): Promise<void> {
-    const rows = await this.db.select<{ idx: number; parent_idx: number | null; is_user_move: number; main: number; trained: number }>(
-      `SELECT idx, parent_idx, is_user_move, main, trained FROM move_node WHERE user_opening_id = ?`,
+    const rows = await this.db.select<{ idx: number; parent_idx: number | null; is_user_move: number; main: number; trained: number; parked: number }>(
+      `SELECT idx, parent_idx, is_user_move, main, trained, parked FROM move_node WHERE user_opening_id = ?`,
       [id],
     );
     const byIdx = new Map(rows.map((r) => [r.idx, r]));
@@ -597,7 +625,7 @@ export class OpeningRepo {
       const p = stack.pop()!;
       for (const c of children.get(p) ?? []) {
         const row = byIdx.get(c)!;
-        if (row.is_user_move === 1 && row.main === 0) continue; // set aside: nothing below it is trained
+        if ((row.is_user_move === 1 && row.main === 0) || row.parked === 1) continue; // set aside or parked: nothing below it is trained
         want.add(c);
         stack.push(c);
       }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getGroup, isUnder, pathOf, suggestColor } from '../core/catalog';
+import { getGroup, groupOfOpening, isUnder, pathOf, recognizeAlong, suggestColor } from '../core/catalog';
 import type { CatalogGroup } from '../core/catalog';
 import { Cancelled } from '../core/explorer';
 import { COVERAGES, DEFAULT_SPEEDS, LEVELS, levelOf } from '../core/levels';
@@ -26,6 +26,9 @@ import type { Key } from '../i18n';
 import { useApp } from './app';
 import { useClosePage } from './keepAlive';
 import { Page, ProgressBar, TrashIcon } from './components';
+import { OwnStart, suggestedName } from './OwnStart';
+import { ownLine, ownLineText } from '../core/ownLine';
+import { MoveTree } from './MoveTree';
 import { ColorPicker } from './color';
 import { useAsync } from './hooks';
 import { LEVEL_KEY } from './levelText';
@@ -53,7 +56,18 @@ interface Clash {
   choice?: ClashChoice;
 }
 
-export function BuildPage({ path: initialPath, color: initialColor }: { path?: string[]; color?: Color }) {
+/** What a build starts from: an opening of the catalog, or the first moves the user played themselves. */
+interface Start {
+  title: string;
+  fen: string;
+  /** SAN moves from the standard start position. */
+  moves: string[];
+  catalogId: string | null;
+  /** Catalog path (for the studies of that opening and for gaps later). */
+  path: string[];
+}
+
+export function BuildPage({ path: initialPath, color: initialColor, ucis: initialUcis }: { path?: string[]; color?: Color; ucis?: string[] }) {
   const { catalog, repos, settings, setSetting, t, go, bump, engine, makeExplorer, auth, authState } = useApp();
   const closePage = useClosePage();
   const [path, setPath] = useState<string[] | undefined>(initialPath);
@@ -61,6 +75,12 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
   const [color, setColor] = useState<Color>(initialColor ?? (group ? suggestColor(group.opening) : 'white'));
   const [step, setStep] = useState(1);
   const [coverage, setCoverage] = useState<CoverageId>(settings.buildCoverage);
+  /** "Play the first moves yourself": the moves played on the board, and the name when the user has changed it. */
+  const [ownMode, setOwnMode] = useState(!!initialUcis?.length);
+  const [ownUcis, setOwnUcis] = useState<string[]>(initialUcis ?? []);
+  const [ownName, setOwnName] = useState<string | undefined>();
+  /** Cover the opponent's other replies along the user's own first moves. */
+  const [deviations, setDeviations] = useState(true);
   const [speeds, setSpeeds] = useState<string[]>(DEFAULT_SPEEDS);
   const [base, setBase] = useState<Base | undefined>();
   const [phase, setPhase] = useState<Phase>('steps');
@@ -77,7 +97,22 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
   const [clash, setClash] = useState<Clash | undefined>();
   const [merged, setMerged] = useState<{ result: MergeResult; name: string; next: number } | undefined>();
   /** Another opening was asked for while this build is under way: the user is asked which to continue. */
-  const [ask, setAsk] = useState<{ path: string[]; color: Color } | undefined>();
+  const [ask, setAsk] = useState<{ path?: string[]; ucis?: string[]; color: Color } | undefined>();
+  const own = useMemo(() => ownLine(ownUcis), [ownUcis]);
+  const ownFound = useMemo(() => recognizeAlong(catalog, own.fens), [catalog, own]);
+  const start: Start | undefined = ownMode
+    ? own.sans.length > 0
+      ? {
+          title: (ownName ?? suggestedName(catalog, own)).trim() || ownLineText(own),
+          fen: own.fens.at(-1)!,
+          moves: own.sans,
+          catalogId: ownFound?.id ?? null,
+          path: ownFound ? (groupOfOpening(catalog, ownFound)?.path ?? []) : [],
+        }
+      : undefined
+    : group
+      ? { title: group.title, fen: group.opening.fen, moves: group.opening.moves, catalogId: group.opening.id, path: group.path }
+      : undefined;
   const level = levelOf(settings.playerLevel);
   const signedIn = authState.phase === 'in';
 
@@ -85,15 +120,27 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
   const hits = useMemo(() => searchCatalog(catalog, query, 6), [catalog, query]);
 
   /** A request for an opening or colour while this guide is under way: nothing is lost before the user says so. */
-  const requestKey = initialPath ? JSON.stringify([initialPath, initialColor ?? null]) : '';
+  const requestKey = initialUcis?.length ? JSON.stringify(['own', initialUcis, initialColor ?? null]) : initialPath ? JSON.stringify([initialPath, initialColor ?? null]) : '';
   useEffect(() => {
+    if (initialUcis?.length) {
+      // the first moves come from the analysis board: the guide opens on them, or asks first when it is under way
+      const same = ownMode && ownUcis.join(' ') === initialUcis.join(' ') && (initialColor === undefined || initialColor === color);
+      if (same) return;
+      if (!start && phase === 'steps' && step === 1) {
+        setOwnMode(true);
+        setOwnUcis(initialUcis);
+        setOwnName(undefined);
+        if (initialColor) setColor(initialColor);
+      } else setAsk({ ucis: initialUcis, color: initialColor ?? color });
+      return;
+    }
     if (!initialPath) return; // "Build my repertoire" without an opening: the guide that is under way
     const target = getGroup(catalog, initialPath);
     if (!target) return;
     const targetColor = initialColor ?? suggestColor(target.opening);
-    const sameNow = !!group && group.path.join('|') === initialPath.join('|') && (initialColor === undefined || initialColor === color);
+    const sameNow = !ownMode && !!group && group.path.join('|') === initialPath.join('|') && (initialColor === undefined || initialColor === color);
     if (sameNow) return;
-    if (!group) {
+    if (!group && !start) {
       setPath(initialPath);
       setColor(targetColor);
       return;
@@ -104,11 +151,14 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
   }, [requestKey]);
 
   /** Starts again with another opening: the build under way is stopped, the user has been asked. */
-  function startOver(target: { path: string[]; color: Color }) {
+  function startOver(target: { path?: string[]; ucis?: string[]; color: Color }) {
     signal.current.aborted = true;
     runNo.current++;
     setAsk(undefined);
     setPath(target.path);
+    setOwnMode(!!target.ucis);
+    setOwnUcis(target.ucis ?? []);
+    setOwnName(undefined);
     setColor(target.color);
     setStep(1);
     setBase(undefined);
@@ -124,7 +174,7 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
   }
 
   async function run() {
-    if (!group) return;
+    if (!start) return;
     const mine = ++runNo.current;
     const live = () => mine === runNo.current;
     signal.current = { aborted: false };
@@ -150,8 +200,9 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
       });
       const params: BuildParams = {
         color,
-        startFen: group.opening.fen,
-        prefix: group.opening.moves,
+        startFen: start.fen,
+        prefix: start.moves,
+        prefixDeviations: ownMode && deviations,
         coverage: COVERAGES.find((c) => c.id === coverage)!.share,
         ratings: level.ratings,
         speeds,
@@ -161,12 +212,12 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
       if (!live()) return;
       builderRef.current = builder;
       paramsRef.current = params;
-      if (built.nodes.length <= group.opening.moves.length + 1) {
+      if (built.nodes.length <= start.moves.length + 1) {
         setPhase('empty');
         return;
       }
       setTree(built);
-      setName(group.title);
+      setName(start.title);
       setPhase('preview');
     } catch (e) {
       if (!live()) return;
@@ -190,10 +241,10 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
 
   /** Before saving: is the user's opening of this colour already the same one? Then the user chooses. */
   async function save() {
-    if (!tree || !group) return;
+    if (!tree || !start) return;
     const incoming = toOpeningTree(tree);
-    const title = name.trim() || group.title;
-    const found = await findTwin(repos, catalog, factsOf(catalog, tree.color, group.opening.id, incoming.startFen, treePositionKeys(incoming.nodes)));
+    const title = name.trim() || start.title;
+    const found = await findTwin(repos, catalog, factsOf(catalog, tree.color, start.catalogId, incoming.startFen, treePositionKeys(incoming.nodes)));
     if (found) {
       const twin = found.opening;
       setClash({ twin, kinship: found.kinship, canMerge: mergeTree(twin.tree, incoming) !== undefined, incoming, name: title });
@@ -205,16 +256,16 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
 
   /** Saves the build as an opening of its own; its name is unique among the openings of that colour. */
   async function saveSeparate(title: string) {
-    if (!tree || !group) return;
+    if (!tree || !start) return;
     const choices: BuildChoices = {
-      path: group.path,
+      path: start.path,
       coverage: COVERAGES.find((c) => c.id === coverage)!.share,
       ratings: level.ratings,
       speeds,
       base: base?.kind === 'chapter' ? { kind: 'chapter', id: base.chapter.id, name: base.chapter.name } : base?.kind === 'opening' ? { kind: 'opening', id: String(base.row.id), name: base.row.name } : undefined,
     };
     const unique = uniqueOpeningName(title, await namesIn(repos, tree.color));
-    const id = await saveBuilt(repos, tree, { name: unique, catalogOpeningId: group.opening.id, choices }, Date.now());
+    const id = await saveBuilt(repos, tree, { name: unique, catalogOpeningId: start.catalogId, choices }, Date.now());
     bump();
     closePage();
     go({ name: 'learn', id });
@@ -236,8 +287,9 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
 
   // ------------------------------------------------------------ another opening asked for while this one is under way
   if (ask) {
-    const current = group ? `${group.title} (${t(color === 'white' ? 'whiteLc' : 'blackLc')})` : '';
-    const next = `${getGroup(catalog, ask.path)?.title ?? ask.path.join(' · ')} (${t(ask.color === 'white' ? 'whiteLc' : 'blackLc')})`;
+    const current = start ? `${start.title} (${t(color === 'white' ? 'whiteLc' : 'blackLc')})` : '';
+    const nextName = ask.ucis ? ownLineText(ownLine(ask.ucis)) : ask.path ? (getGroup(catalog, ask.path)?.title ?? ask.path.join(' · ')) : '';
+    const next = `${nextName} (${t(ask.color === 'white' ? 'whiteLc' : 'blackLc')})`;
     return (
       <Page title={t('buildAskTitle')}>
         <div className="panel narrow" data-testid="build-ask">
@@ -248,7 +300,7 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
             <button className="btn primary huge" onClick={() => setAsk(undefined)} data-testid="build-ask-keep">
               {t('buildAskKeep', { name: current })}
             </button>
-            <button className="btn huge" onClick={() => startOver({ path: ask.path, color: ask.color })} data-testid="build-ask-restart">
+            <button className="btn huge" onClick={() => startOver(ask)} data-testid="build-ask-restart">
               {t('buildAskRestart', { next })}
             </button>
           </p>
@@ -323,39 +375,40 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
   }
 
   // ------------------------------------------------------------ preview
-  if (phase === 'preview' && tree && group) {
+  if (phase === 'preview' && tree && start) {
     const moves = countUserMoves(tree);
     const pct = Math.round(preparedness(tree) * 100);
-    const startId = [...tree.nodes].reverse().find((n) => n.source === 'opening')?.id ?? 0;
+    // with the opponent's other replies covered along the user's own first moves, those moves are part of the tree shown
+    const startId = paramsRef.current?.prefixDeviations ? 0 : ([...tree.nodes].reverse().find((n) => n.source === 'opening')?.id ?? 0);
     return (
-      <Page title={t('previewTitle')} subtitle={group.title}>
+      <Page title={t('previewTitle')} subtitle={start.title}>
         <div className="panel" data-testid="build-preview">
           <p className="lead" data-testid="preview-summary">
             {t('previewSummary', { n: moves, pct })}
           </p>
           <p className="muted">{t('previewHint')}</p>
+          <label className="field-row">
+            <span>{t('previewName')}</span>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} data-testid="build-name" />
+          </label>
+          <div className="preview-bar" role="group" aria-label={t('previewBar')} data-testid="build-bar">
+            <button className="btn primary huge" disabled={busy || moves === 0} onClick={() => void save()} data-testid="build-save">
+              {t('previewSave')}
+            </button>
+            <button className="btn ghost" onClick={() => setPhase('steps')} data-testid="build-back-preview">
+              {t('buildBack')}
+            </button>
+          </div>
           {tree.nodes[startId]!.children.length === 0 ? (
             <p className="muted">{t('previewEmptyTree')}</p>
           ) : (
-            <TreeView tree={tree} id={startId} busy={busy} onRemove={(id) => setTree(removeBranch(tree, id))} onSwap={(id, c) => void swap(id, c)} />
+            <BuildTreeView tree={tree} id={startId} busy={busy} onRemove={(id) => setTree(removeBranch(tree, id))} onSwap={(id, c) => void swap(id, c)} />
           )}
           {busy && (
             <p className="muted" role="status">
               <span className="spinner" aria-hidden /> {t('previewRebuilding')}
             </p>
           )}
-          <label className="field-row">
-            <span>{t('previewName')}</span>
-            <input type="text" value={name} onChange={(e) => setName(e.target.value)} data-testid="build-name" />
-          </label>
-          <p className="actions">
-            <button className="btn primary huge" disabled={busy || moves === 0} onClick={() => void save()} data-testid="build-save">
-              {t('previewSave')}
-            </button>
-            <button className="btn ghost" onClick={() => setPhase('steps')}>
-              {t('buildBack')}
-            </button>
-          </p>
         </div>
       </Page>
     );
@@ -407,13 +460,31 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
           </label>
         ))}
       </div>
+      {ownMode && (
+        <label className="check deviations" data-testid="deviations-choice">
+          <input type="checkbox" checked={deviations} onChange={(e) => setDeviations(e.target.checked)} data-testid="deviations" /> <strong>{t('buildDeviations')}</strong>
+          <small className="muted block">{t('buildDeviationsHint')}</small>
+        </label>
+      )}
     </>
   );
 
   return (
     <Page title={t('buildTitle')} subtitle={t('buildStep', { a: step, b: STEPS })}>
-      <div className="panel narrow build-step" data-testid="build-guide" data-step={step}>
-        {step === 1 && (
+      <div className={`panel build-step ${step === 1 && ownMode ? 'wide' : 'narrow'}`} data-testid="build-guide" data-step={step}>
+        {step === 1 && ownMode && (
+          <>
+            <OwnStart ucis={ownUcis} onUcis={setOwnUcis} color={color} onColor={setColor} name={ownName} onName={setOwnName} />
+            {!initialUcis?.length && (
+              <p>
+                <button className="link-button" onClick={() => setOwnMode(false)} data-testid="build-own-off">
+                  {t('buildOwnBack')}
+                </button>
+              </p>
+            )}
+          </>
+        )}
+        {step === 1 && !ownMode && (
           <>
             <p className="lead">{t('buildIntro')}</p>
             <h2>{t('buildStepOpening')}</h2>
@@ -448,12 +519,18 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
                 </ul>
               </div>
             )}
+            <div className="own-choice">
+              <p className="muted">{t('buildOwnHint')}</p>
+              <button className="btn" onClick={() => setOwnMode(true)} data-testid="build-own">
+                {t('buildOwn')}
+              </button>
+            </div>
             <ColorPicker value={color} onChange={setColor} suggested={group ? suggestColor(group.opening) : undefined} name={group ? pathOf(group.opening)[0] : undefined} />
           </>
         )}
         {step === 2 && levelStep}
         {step === 3 && coverageStep}
-        {step === 4 && <StartStep path={group?.path ?? []} color={color} base={base} onChange={setBase} />}
+        {step === 4 && <StartStep path={start?.path ?? []} color={color} base={base} onChange={setBase} />}
 
         {!signedIn && step === STEPS && (
           <div className="login-card" data-testid="build-login">
@@ -475,11 +552,11 @@ export function BuildPage({ path: initialPath, color: initialColor }: { path?: s
             </button>
           )}
           {step < STEPS ? (
-            <button className="btn primary" disabled={step === 1 && !group} onClick={() => setStep(step + 1)} data-testid="build-next">
+            <button className="btn primary" disabled={step === 1 && !start} onClick={() => setStep(step + 1)} data-testid="build-next">
               {t('buildNext')}
             </button>
           ) : (
-            <button className="btn primary huge" disabled={!signedIn || !group} onClick={() => void run()} data-testid="build-go">
+            <button className="btn primary huge" disabled={!signedIn || !start} onClick={() => void run()} data-testid="build-go">
               {t('buildGo')}
             </button>
           )}
@@ -495,7 +572,7 @@ function StartStep({ path, color, base, onChange }: { path: string[]; color: Col
   const { catalog, repos, t } = useApp();
   const { data } = useAsync(async () => {
     const ids = catalog.openings.filter((o) => isUnder(pathOf(o), path)).map((o) => o.id);
-    const chapters = (await repos.studies.chaptersForOpenings(ids, 30)).filter((c) => !c.orientation || c.orientation === color);
+    const chapters = path.length === 0 ? [] : (await repos.studies.chaptersForOpenings(ids, 30)).filter((c) => !c.orientation || c.orientation === color);
     const mine = (await repos.openings.list()).filter((r) => r.color === color && r.sourceKind !== 'built');
     return { chapters, mine };
   }, [path.join('|'), color]);
@@ -532,56 +609,54 @@ function StartStep({ path, color, base, onChange }: { path: string[]; color: Col
 
 // ---------------------------------------------------------------- preview tree
 
-const moveLabel = (n: BuiltNode) => (n.ply % 2 === 1 ? `${(n.ply + 1) / 2}. ${n.san}` : `${n.ply / 2}…${n.san}`);
-
-export function TreeView({ tree, id, busy, onRemove, onSwap }: { tree: BuiltTree; id: number; busy: boolean; onRemove: (id: number) => void; onSwap: (id: number, c: Candidate) => void }) {
+/** The build preview's tree: the same tree component as the opening page, with the builder's controls after each move. */
+export function BuildTreeView({ tree, id, busy, onRemove, onSwap }: { tree: BuiltTree; id: number; busy: boolean; onRemove: (id: number) => void; onSwap: (id: number, c: Candidate) => void }) {
   const { t } = useApp();
-  const node = tree.nodes[id]!;
-  if (node.children.length === 0) return null;
   return (
-    <ul className="build-tree">
-      {node.children.map((cid) => {
-        const c = tree.nodes[cid]!;
-        return (
-          <li key={c.id} data-testid="tree-node" data-user={c.isUserMove} data-san={c.san}>
-            <div className="tree-row">
-              <span className={`tree-move ${c.isUserMove ? 'mine' : ''}`}>{moveLabel(c)}</span>
-              {c.isUserMove ? (
-                <>
-                  {c.source && SOURCE_KEY[c.source] && <span className="muted small">{t(SOURCE_KEY[c.source]!)}</span>}
-                  {c.alts && c.alts.length > 0 && (
-                    <select
-                      aria-label={t('previewOther')}
-                      value=""
-                      disabled={busy}
-                      onChange={(e) => {
-                        const cand = c.alts!.find((a) => a.san === e.target.value);
-                        if (cand) onSwap(c.id, cand);
-                      }}
-                      data-testid="tree-swap"
-                    >
-                      <option value="">{t('previewOther')}…</option>
-                      {c.alts.map((a) => (
-                        <option key={a.san} value={a.san}>
-                          {a.san}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="muted small">{t('previewShare', { pct: Math.max(1, Math.round(c.prob * 100)) })}</span>
-                  <button className="link-button danger" disabled={busy} onClick={() => onRemove(c.id)} aria-label={t('previewRemoveLabel', { move: c.san })} title={t('previewRemoveLabel', { move: c.san })} data-testid="tree-remove">
-                    <TrashIcon />
-                  </button>
-                </>
-              )}
-            </div>
-            <TreeView tree={tree} id={c.id} busy={busy} onRemove={onRemove} onSwap={onSwap} />
-          </li>
-        );
-      })}
-    </ul>
+    <MoveTree
+      tree={tree}
+      id={id}
+      label={t('previewTitle')}
+      renderRow={(c) => <BuildRow c={c} busy={busy} onRemove={onRemove} onSwap={onSwap} />}
+    />
+  );
+}
+
+function BuildRow({ c, busy, onRemove, onSwap }: { c: BuiltNode; busy: boolean; onRemove: (id: number) => void; onSwap: (id: number, c: Candidate) => void }) {
+  const { t } = useApp();
+  if (c.source === 'opening') return null; // the user's own first moves (and the opponent's moves between them) are fixed
+  if (c.isUserMove) {
+    return (
+      <>
+        {c.source && SOURCE_KEY[c.source] && <span className="muted small">{t(SOURCE_KEY[c.source]!)}</span>}
+        {c.alts && c.alts.length > 0 && (
+          <select
+            aria-label={t('previewOther')}
+            value=""
+            disabled={busy}
+            onChange={(e) => {
+              const cand = c.alts!.find((a) => a.san === e.target.value);
+              if (cand) onSwap(c.id, cand);
+            }}
+            data-testid="tree-swap"
+          >
+            <option value="">{t('previewOther')}…</option>
+            {c.alts.map((a) => (
+              <option key={a.san} value={a.san}>
+                {a.san}
+              </option>
+            ))}
+          </select>
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="muted small">{t('previewShare', { pct: Math.max(1, Math.round(c.prob * 100)) })}</span>
+      <button className="link-button danger" disabled={busy} onClick={() => onRemove(c.id)} aria-label={t('previewRemoveLabel', { move: c.san })} title={t('previewRemoveLabel', { move: c.san })} data-testid="tree-remove">
+        <TrashIcon />
+      </button>
+    </>
   );
 }

@@ -47,7 +47,7 @@ export function Screen({ route }: { route: Route }) {
         </Fresh>
       );
     case 'build':
-      return <BuildPage path={route.path} color={route.color} />;
+      return <BuildPage path={route.path} color={route.color} ucis={route.ucis} />;
     case 'extend':
       return (
         <Fresh ids={[route.id]}>

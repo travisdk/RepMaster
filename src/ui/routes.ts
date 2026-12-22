@@ -16,7 +16,8 @@ export type Route =
   /** Tactics puzzles from an opening: a catalog path with a colour, or one of the user's own openings. */
   | { name: 'tactics'; path?: string[]; color?: Color; openingId?: number }
   /** The guide that builds a repertoire from what is played; path and colour prefill the first step. */
-  | { name: 'build'; path?: string[]; color?: Color }
+  /** `ucis`: the first moves of the user's own (from the start position), as played on a board, e.g. from Analysis. */
+  | { name: 'build'; path?: string[]; color?: Color; ucis?: string[] }
   /** Build on from the end of a line of one of the user's openings (`node` is the end position). */
   | { name: 'extend'; id: number; node: number }
   /** Clean up: positions where the user has more than one move. `id` limits it to one opening. */

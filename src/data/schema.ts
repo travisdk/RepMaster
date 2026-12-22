@@ -255,6 +255,10 @@ export const MIGRATIONS: string[][] = [
   [
     `CREATE TABLE IF NOT EXISTS lichess_game (import_id INTEGER NOT NULL, lichess_id TEXT NOT NULL, PRIMARY KEY (import_id, lichess_id))`,
   ],
+  // 14: a branch the user has set aside ("parked"): its top move is marked, everything below it hangs on the mark.
+  // Nothing is deleted: cards, the review log and learned lines of the branch stay, and come back with "restore".
+  // Existing moves are not parked, so their meaning does not change.
+  [`ALTER TABLE move_node ADD COLUMN parked INTEGER NOT NULL DEFAULT 0`],
 ];
 
 export async function migrate(db: SqlDriver): Promise<void> {

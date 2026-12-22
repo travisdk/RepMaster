@@ -23,6 +23,9 @@ import { blendPlan, seededRandom } from '../core/blend';
 
 const AUTO_MOVE_MS = 260;
 
+/** A move with its number: "3. Nf3" for White, "3… Nc6" for Black (ply 1 = 1. e4). */
+const numberedMove = (ply: number, san: string) => (ply % 2 === 1 ? `${(ply + 1) / 2}. ${san}` : `${ply / 2}… ${san}`);
+
 type Phase = 'auto' | 'ask' | 'revealed' | 'done';
 
 interface Loaded {
@@ -95,6 +98,8 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
   const [fen, setFen] = useState(() => openings.get(session.plan.items[0]!.openingId)!.tree.startFen);
   const [lastMove, setLastMove] = useState<[string, string] | undefined>();
   const [path, setPath] = useState<string[]>([]);
+  /** The moves played so far in the line being asked, numbered: the only part of the tree Drill shows. */
+  const [played, setPlayed] = useState<string[]>([]);
   const [nonce, setNonce] = useState(0);
   const [arrow, setArrow] = useState<{ orig: string; dest: string } | undefined>();
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'bad' | 'info'; text: string } | undefined>();
@@ -134,6 +139,8 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
       const startFen = session.lineStartFen ?? o.tree.startFen;
       setFen(startFen);
       setPath([startFen]);
+      // a line that starts in the middle shows its first moves as "Before this": they count as played
+      setPlayed(session.contextText ? [session.contextText] : []);
       setLastMove(undefined);
       setOrientation(o.color);
       setOpeningName(o.name);
@@ -147,6 +154,7 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
         setFen(s.node.fen);
         setLastMove([s.node.uci.slice(0, 2), s.node.uci.slice(2, 4)]);
         setPath((p) => [...p, s.node.fen]);
+        setPlayed((p) => [...p, numberedMove(s.node.ply, s.node.san)]);
         session.advanceAuto();
         setTick((x) => x + 1);
       }, AUTO_MOVE_MS);
@@ -198,6 +206,7 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
         setFen(played.fen);
         setLastMove([orig, dest]);
         setPath((p) => [...p, played.fen]);
+        setPlayed((p) => [...p, numberedMove(s.node.ply, played.san)]);
         setArrow(undefined);
         setFeedback({ kind: 'ok', text: t('correct') });
         setPhase('auto'); // lock the board right away so no move can slip in before the next step is computed
@@ -290,6 +299,12 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
           {session.contextText && (
             <p className="muted small drill-context" data-testid="drill-context">
               {t('drillContext', { moves: session.contextText })}
+            </p>
+          )}
+          {played.length > 0 && (
+            <p className="drill-played muted small" data-testid="drill-played">
+              <span>{t('drillPlayedHeading')}: </span>
+              {played.join(' ')}
             </p>
           )}
           {phase !== 'ask' && phase !== 'auto' && <PositionActions fen={fen} />}

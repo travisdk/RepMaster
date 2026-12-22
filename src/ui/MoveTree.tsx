@@ -1,0 +1,324 @@
+import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
+import type { BranchStatus } from '../core/branches';
+import type { MoveSource } from '../core/types';
+import { useApp } from './app';
+import type { Key } from '../i18n';
+import type { OpeningTree } from '../core/types';
+import { nextSelection } from '../core/treeView';
+import type { MoveMark, TreeKey } from '../core/treeView';
+
+/** What the tree draws of a move: the builder's tree and the stored opening both have these. */
+export interface TreeMove {
+  id: number;
+  san: string;
+  ply: number;
+  isUserMove: boolean;
+  children: number[];
+  source?: MoveSource;
+}
+
+export interface MoveTreeProps<N extends TreeMove> {
+  tree: { nodes: readonly N[] };
+  /** The node whose moves are shown (0 = the start of the tree). */
+  id: number;
+  /** Name of the tree for screen readers. */
+  label: string;
+  /** The controls after a move. */
+  renderRow?: (n: N) => ReactNode;
+  /** Folding: a branch shows its moves only when its id is in `open`. Without it every branch is shown. */
+  fold?: { open: ReadonlySet<number>; onToggle: (id: number) => void };
+  /** The move that is shown on the board. */
+  selected?: number;
+  /** Makes the moves clickable: a click (or Enter) on a move calls it. */
+  onSelect?: (id: number) => void;
+  /** Status of a move (learned, new, set aside): shown after the move, and it says whose move it is. */
+  status?: (n: N) => BranchStatus | undefined;
+}
+
+export const moveLabel = (n: TreeMove) => (n.ply % 2 === 1 ? `${(n.ply + 1) / 2}. ${n.san}` : `${n.ply / 2}…${n.san}`);
+
+const STATUS_KEY: Record<BranchStatus, Key> = { parked: 'treeParked', learned: 'treeLearned', new: 'treeNew' };
+
+interface Ctx<N extends TreeMove> {
+  props: MoveTreeProps<N>;
+  root: RefObject<HTMLUListElement | null>;
+  /** The item that holds the one tab stop of the tree (the last one that had focus). */
+  focus?: number;
+  setFocus: (id: number) => void;
+}
+
+/**
+ * A tree of moves that can be walked with the keyboard (ARIA tree pattern): Up and Down move between the moves on
+ * screen, Right opens a branch (or steps into it), Left closes it (or steps back to the move above), Enter selects.
+ * Used for the build preview and for the repertoire tree on the opening page.
+ */
+export function MoveTree<N extends TreeMove>(props: MoveTreeProps<N>) {
+  const { tree, id } = props;
+  const root = useRef<HTMLUListElement>(null);
+  const [focus, setFocus] = useState<number>();
+  if (tree.nodes[id]!.children.length === 0) return null;
+  const ctx: Ctx<N> = { props, root, focus, setFocus };
+  return <TreeList tree={tree} id={id} ctx={ctx} depth={0} />;
+}
+
+function TreeList<N extends TreeMove>({ tree, id, ctx, depth }: { tree: { nodes: readonly N[] }; id: number; ctx: Ctx<N>; depth: number }) {
+  const node = tree.nodes[id]!;
+  return (
+    <ul className="build-tree" role={depth === 0 ? 'tree' : 'group'} aria-label={depth === 0 ? ctx.props.label : undefined} ref={depth === 0 ? ctx.root : undefined}>
+      {node.children.map((cid, i) => (
+        <TreeItem key={cid} tree={tree} cid={cid} ctx={ctx} depth={depth} first={depth === 0 && i === 0} />
+      ))}
+    </ul>
+  );
+}
+
+function TreeItem<N extends TreeMove>({ tree, cid, ctx, depth, first }: { tree: { nodes: readonly N[] }; cid: number; ctx: Ctx<N>; depth: number; first: boolean }) {
+  const { t } = useApp();
+  const { props } = ctx;
+  const c = tree.nodes[cid]!;
+  const hasKids = c.children.length > 0;
+  const folding = props.fold !== undefined;
+  const open = !props.fold || props.fold.open.has(c.id);
+  const status = props.status?.(c);
+  const selected = props.selected === c.id;
+  // the tab stop: the item that had focus, else the first move of the tree
+  const tabStop = ctx.focus === undefined ? first : ctx.focus === c.id;
+
+  const onKey = (e: KeyboardEvent<HTMLLIElement>) => {
+    if (e.target !== e.currentTarget) return; // keys typed in a button of the row are the button's
+    const items = Array.from(ctx.root.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []);
+    const i = items.indexOf(e.currentTarget);
+    const go = (el: HTMLElement | undefined) => {
+      if (!el) return;
+      e.preventDefault();
+      el.focus();
+    };
+    switch (e.key) {
+      case 'ArrowDown':
+        return go(items[i + 1]);
+      case 'ArrowUp':
+        return go(items[i - 1]);
+      case 'Home':
+        return go(items[0]);
+      case 'End':
+        return go(items.at(-1));
+      case 'ArrowRight':
+        if (!hasKids) return;
+        e.preventDefault();
+        if (folding && !open) props.fold!.onToggle(c.id);
+        else go(items[i + 1]); // open: the first move below is the next item
+        return;
+      case 'ArrowLeft':
+        e.preventDefault();
+        if (folding && hasKids && open) props.fold!.onToggle(c.id);
+        else go(e.currentTarget.parentElement?.closest<HTMLElement>('[role="treeitem"]') ?? undefined);
+        return;
+      case 'Enter':
+      case ' ':
+        if (props.onSelect) {
+          e.preventDefault();
+          props.onSelect(c.id);
+        }
+        return;
+    }
+  };
+
+  const who = props.status && (c.isUserMove ? t('treeMine') : t('treeOpp'));
+  return (
+    <li
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-expanded={folding && hasKids ? open : undefined}
+      aria-selected={props.onSelect ? selected : undefined}
+      tabIndex={tabStop ? 0 : -1}
+      className={`tree-item${status === 'parked' ? ' parked' : ''}${selected ? ' selected' : ''}`}
+      data-testid="tree-node"
+      data-user={c.isUserMove}
+      data-san={c.san}
+      data-status={status}
+      data-selected={selected || undefined}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) ctx.setFocus(c.id);
+      }}
+      onKeyDown={onKey}
+    >
+      <div className="tree-row">
+        {folding && hasKids && (
+          <button
+            type="button"
+            tabIndex={-1}
+            className="tree-fold"
+            onClick={() => props.fold!.onToggle(c.id)}
+            aria-label={open ? t('treeCollapse') : t('treeExpand')}
+            title={open ? t('treeCollapse') : t('treeExpand')}
+            data-testid="tree-fold"
+          >
+            {open ? '▾' : '▸'}
+          </button>
+        )}
+        {props.onSelect ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            className={`tree-move tree-select ${c.isUserMove ? 'mine' : ''}`}
+            onClick={() => props.onSelect!(c.id)}
+            data-testid="tree-select"
+          >
+            {moveLabel(c)}
+          </button>
+        ) : (
+          <span className={`tree-move ${c.isUserMove ? 'mine' : ''}`}>{moveLabel(c)}</span>
+        )}
+        {who && <span className={`pill tree-who ${c.isUserMove ? 'mine' : ''}`}>{who}</span>}
+        {status && (
+          <span className={`pill tree-status s-${status}`} data-testid="tree-status">
+            {t(STATUS_KEY[status])}
+          </span>
+        )}
+        {props.renderRow?.(c)}
+      </div>
+      {hasKids && open && <TreeList tree={tree} id={c.id} ctx={ctx} depth={depth + 1} />}
+    </li>
+  );
+}
+
+const MARK_KEY: Record<MoveMark, Key> = { new: 'treeNew', learning: 'treeLearning', stuck: 'treeStuck', known: 'treeKnown', parked: 'treeParked' };
+const KEYS: readonly string[] = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+
+export interface NotationTreeProps {
+  tree: OpeningTree;
+  /** The move that is selected and shown on the board (0 = none, the start). */
+  selected: number;
+  onSelect: (id: number) => void;
+  /** The alternative branches that are open. A closed branch shows its first move and a fold mark only. */
+  open: ReadonlySet<number>;
+  onToggle: (id: number) => void;
+  /** The mark of a move, or undefined for the opponent's moves. */
+  mark: (id: number) => MoveMark | undefined;
+  /** Name of the tree for screen readers. */
+  label: string;
+  testId?: string;
+}
+
+interface NtCtx {
+  props: NotationTreeProps;
+  tree: OpeningTree;
+  select: (id: number, how: 'click' | 'key') => void;
+}
+
+/**
+ * The repertoire in the notation of a study: the main line as running text, and every other branch indented under the
+ * move it leaves. A move is a button; the arrow keys walk the line (left and right) and the branches (up and down).
+ * Only the move and a small dot for its status: no pills and no links in the rows.
+ */
+export function NotationTree(props: NotationTreeProps) {
+  const { tree, selected } = props;
+  const root = useRef<HTMLDivElement>(null);
+  /** Set when the selection changes by the user: the new move is scrolled into view, and for keys focused. */
+  const moved = useRef<'click' | 'key' | undefined>(undefined);
+  useEffect(() => {
+    const how = moved.current;
+    moved.current = undefined;
+    if (!how) return;
+    const el = root.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!el) return;
+    el.scrollIntoView({ block: 'nearest' });
+    if (how === 'key') el.focus({ preventScroll: true });
+  }, [selected]);
+
+  const select = (id: number, how: 'click' | 'key') => {
+    moved.current = how;
+    props.onSelect(id);
+  };
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!KEYS.includes(e.key)) return;
+    const next = nextSelection(tree, selected, e.key as TreeKey);
+    if (next === undefined) return;
+    e.preventDefault();
+    select(next, 'key');
+  };
+
+  return (
+    <div ref={root} role="tree" aria-label={props.label} className="notation-tree" data-testid={props.testId ?? 'notation-tree'} onKeyDown={onKey}>
+      <Chain ctx={{ props, tree, select }} id={0} />
+    </div>
+  );
+}
+
+/** The moves below `id` as one line: the main continuation inline; the other branches sit between, as blocks. */
+function Chain({ ctx, id }: { ctx: NtCtx; id: number }) {
+  const out: ReactNode[] = [];
+  let cur = id;
+  let afterBreak = false; // the first move after a block of branches (or at the start) is numbered again
+  for (let kids = ctx.tree.nodes[cur]!.children; kids.length > 0; kids = ctx.tree.nodes[cur]!.children) {
+    const [main, ...alts] = kids as [number, ...number[]];
+    for (const alt of alts) out.push(<Variation key={`v${alt}`} ctx={ctx} id={alt} />);
+    if (alts.length > 0) afterBreak = true;
+    const node = ctx.tree.nodes[main]!;
+    out.push(<Token key={`t${main}`} ctx={ctx} id={main} numbered={node.ply % 2 === 1 || afterBreak} />);
+    afterBreak = false;
+    cur = main;
+  }
+  return <>{out}</>;
+}
+
+/** One branch beside the main line: a fold mark, its first move, and (when open) the moves below it. */
+function Variation({ ctx, id }: { ctx: NtCtx; id: number }) {
+  const { t } = useApp();
+  const open = ctx.props.open.has(id);
+  const below = countBelow(ctx.tree, id);
+  return (
+    <div className="nt-var" data-testid="nt-var" data-open={open}>
+      <button
+        type="button"
+        tabIndex={-1}
+        className="nt-fold"
+        onClick={() => ctx.props.onToggle(id)}
+        aria-expanded={open}
+        aria-label={open ? t('treeCollapse') : t('treeExpand')}
+        title={open ? t('treeCollapse') : t('treeExpand')}
+        data-testid="nt-fold"
+      >
+        {open ? '▾' : '▸'}
+      </button>
+      <Token ctx={ctx} id={id} numbered />
+      {open ? <Chain ctx={ctx} id={id} /> : below > 0 && <span className="nt-more muted">{`+${below}`}</span>}
+    </div>
+  );
+}
+
+/** How many moves lie below a move (the move itself not counted). */
+function countBelow(tree: OpeningTree, id: number): number {
+  return tree.nodes[id]!.children.reduce((sum, c) => sum + 1 + countBelow(tree, c), 0);
+}
+
+function Token({ ctx, id, numbered = false }: { ctx: NtCtx; id: number; numbered?: boolean }) {
+  const { t } = useApp();
+  const { tree, props, select } = ctx;
+  const n = tree.nodes[id]!;
+  const mark = props.mark(id);
+  const selected = props.selected === id;
+  const number = n.ply % 2 === 1 ? `${(n.ply + 1) / 2}.` : `${n.ply / 2}…`;
+  return (
+    <button
+      type="button"
+      role="treeitem"
+      aria-selected={selected}
+      tabIndex={selected ? 0 : -1}
+      className={`nt-move${n.isUserMove ? ' mine' : ' theirs'}${mark ? ` s-${mark}` : ''}${selected ? ' selected' : ''}`}
+      data-node={id}
+      data-san={n.san}
+      data-testid="nt-move"
+      data-status={mark}
+      data-user={n.isUserMove}
+      data-selected={selected || undefined}
+      onClick={() => select(id, 'click')}
+    >
+      {numbered && <span className="nt-num">{number}</span>}
+      <span className="nt-san">{n.san}</span>
+      {mark && <span className="nt-dot" aria-hidden />}
+      {mark && <span className="sr-only"> {t(MARK_KEY[mark])}</span>}
+    </button>
+  );
+}

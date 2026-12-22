@@ -140,8 +140,9 @@ export async function computeCoverage(tree: OpeningTree, explorer: ExplorerClien
     const node = tree.nodes[id]!;
     if (o.stops?.has(positionKey(node.fen))) return; // ended on purpose: counts as covered
     if (turnOf(node.fen) === tree.color) {
-      const next = node.children[0];
+      const next = node.children.find((c) => !tree.nodes[c]!.parked);
       if (next !== undefined) return walk(next, prob);
+      if (node.children.length > 0) return; // every move here is parked: the user stopped on purpose
       lost += prob; // no move of the user's here
       if (id !== 0 && (!best || prob > best.probability)) best = { nodeId: id, probability: prob };
       return;
@@ -156,6 +157,7 @@ export async function computeCoverage(tree: OpeningTree, explorer: ExplorerClien
       if (!m) continue;
       const share = m.total / res.total;
       covered += share;
+      if (tree.nodes[cid]!.parked) continue; // parked: the user stopped on purpose, so the games count as covered
       await walk(cid, prob * share);
     }
     const missing = prob * Math.max(0, 1 - covered);

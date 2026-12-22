@@ -50,8 +50,10 @@ export interface MoveNodeData {
   source?: MoveSource;
   /** Of the user's moves in one position exactly one is chosen; false = set aside, kept but not trained (default true). */
   main?: boolean;
-  /** Trained: chosen, and not below a set-aside move (default true). */
+  /** Trained: chosen, and not below a set-aside move or a parked branch (default true). */
   trained?: boolean;
+  /** Parked: the user has set this move's branch aside (it and everything below it). Kept, not trained (default false). */
+  parked?: boolean;
   /** Kept for stored data; no question is asked any more (default true). */
   decided?: boolean;
 }

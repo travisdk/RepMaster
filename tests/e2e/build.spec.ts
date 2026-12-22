@@ -197,6 +197,49 @@ test('"Build my repertoire": the guide from the first step to a saved opening, w
   await expect(page.getByTestId('built-badge')).toBeVisible();
 });
 
+test('the preview\'s action bar is at the top of the list: "Save and learn" is clickable without scrolling at 390 x 844', async ({ page }) => {
+  await mockExplorerTable(page, explorerAnswers(table));
+  await mockEngine(page, { byFen: {} });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openItalianGroup(page);
+  await page.getByTestId('color-white').click();
+  await page.getByTestId('build-btn').click();
+  await page.getByTestId('build-next').click();
+  await page.getByTestId('build-next').click();
+  await page.getByTestId('build-next').click();
+  await page.getByTestId('build-login-btn').click();
+  // once signed in, the offer to fetch the user's games comes up at the bottom of a phone screen and covers the button: answer it first
+  await expect(page.getByTestId('sync-prompt')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('sync-no').click();
+  await expect(page.getByTestId('build-go')).toBeEnabled({ timeout: 15_000 });
+  await page.getByTestId('build-go').click();
+  await expect(page.getByTestId('build-preview')).toBeVisible({ timeout: 30_000 });
+
+  // the bar is on screen as the preview opens: no scrolling needed to reach "Save and learn" or "Back"
+  const bar = page.getByTestId('build-bar');
+  await expect(bar).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const save = page.getByTestId('build-save');
+  const box = (await save.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(844);
+  await expect(page.getByTestId('build-back-preview')).toBeInViewport();
+
+  // the bar sticks under the top bar while a long list scrolls past it
+  const sticky = await bar.evaluate((el) => ({ position: getComputedStyle(el).position, top: parseFloat(getComputedStyle(el).top) }));
+  const topBar = await page.locator('.topbar').evaluate((el) => el.getBoundingClientRect().height);
+  expect(sticky.position).toBe('sticky');
+  expect(sticky.top).toBeCloseTo(topBar, 0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: 'docs/screenshots/54-build-bar-390.png' });
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await expect(save).toBeInViewport();
+  await page.screenshot({ path: 'docs/screenshots/55-build-bar-1180.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await save.click();
+  await expect(page.getByTestId('build-name')).toHaveCount(0);
+});
+
 test('"Find gaps": lists what is missing with how often it happens, and fills it in with new cards', async ({ page }) => {
   await mockExplorerTable(page, explorerAnswers(table));
   await mockEngine(page, { byFen: {} });

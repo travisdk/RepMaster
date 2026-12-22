@@ -69,6 +69,12 @@ export interface BuildParams {
   prefix?: string[];
   /** Initial position for the prefix (default: the standard start). */
   prefixFrom?: string;
+  /**
+   * Also cover the opponent's other common answers along the prefix (the same rule as everywhere: the most played at
+   * the user's level, up to `coverage`). In those new branches the user plays the next move of the prefix again when it
+   * is legal and does not lose more than MAX_ENGINE_LOSS_CP; otherwise the move is chosen the usual way.
+   */
+  prefixDeviations?: boolean;
   /** Share of the games to answer in each position: 0.7, 0.85 or 0.95. */
   coverage: number;
   ratings: number[];
@@ -174,19 +180,61 @@ export class RepertoireBuilder {
     };
     tree.nodes.push(this.makeNode(0, null, 0, '', '', tree.startFen, tree.startFen, 'opening', false, 1));
     let last = 0;
-    for (const san of p.prefix ?? []) {
+    let chain = 1;
+    const points: { parent: number; reply?: string }[] = [];
+    const prefix = p.prefix ?? [];
+    for (const [i, san] of prefix.entries()) {
       const parent = tree.nodes[last]!;
       const mv = playSanNode(parent.fen, san);
       if (!mv) throw new Error(`The opening line is not playable: ${san}`);
-      const node = this.makeNode(tree.nodes.length, last, parent.ply + 1, mv.san, mv.uci, parent.fen, mv.fen, 'opening', turnOf(parent.fen) === p.color, 1);
+      const byUser = turnOf(parent.fen) === p.color;
+      let prob = 1;
+      if (p.prefixDeviations && !byUser) {
+        // the chance that the opponent plays the move of the line, and the other moves to cover here
+        this.checkCancelled();
+        const res = await this.deps.explorer.query({ source: 'lichess', fen: parent.fen, ratings: p.ratings, speeds: p.speeds ?? DEFAULT_SPEEDS });
+        const hit = res.total > 0 ? res.moves.find((m) => m.uci === mv.uci || m.san === mv.san) : undefined;
+        chain *= hit ? Math.max(MIN_BRANCH_PROBABILITY, hit.total / res.total) : res.total > 0 ? MIN_BRANCH_PROBABILITY : 1;
+        prob = chain;
+        points.push({ parent: parent.id, reply: prefix[i + 1] });
+      } else if (p.prefixDeviations) prob = chain;
+      const node = this.makeNode(tree.nodes.length, last, parent.ply + 1, mv.san, mv.uci, parent.fen, mv.fen, 'opening', byUser, prob);
       tree.nodes.push(node);
       parent.children.push(node.id);
       last = node.id;
       this.comment(p, node);
     }
-    tree.nodes[last]!.prob = p.startProbability ?? 1;
+    tree.nodes[last]!.prob = (p.prefixDeviations ? chain : 1) * (p.startProbability ?? 1);
     await this.expand(tree, last, p);
+    for (const pt of points) await this.coverDeviation(tree, pt.parent, pt.reply, p);
     return tree;
+  }
+
+  /** The opponent's other answers in a position of the prefix, and the user's moves below them. */
+  private async coverDeviation(tree: BuiltTree, parentId: number, reply: string | undefined, p: BuildParams): Promise<void> {
+    const parent = tree.nodes[parentId]!;
+    const minProb = p.minProbability ?? MIN_BRANCH_PROBABILITY;
+    const base = p.base && p.base.color === p.color ? baseIndex(p.base) : undefined;
+    for (const sibling of await this.addOpponentMoves(tree, parent, p, minProb)) {
+      this.checkCancelled();
+      let mine = reply ? await this.replyAgain(tree, sibling, reply, p) : undefined;
+      mine ??= await this.addUserMove(tree, sibling, p, base);
+      if (mine) await this.expand(tree, mine.id, { ...p, startDepth: depthOf(tree, mine.id, p) });
+    }
+  }
+
+  /** The user's move from the prefix, played again in another branch: only when it is legal and not a worse move than the threshold. */
+  private async replyAgain(tree: BuiltTree, node: BuiltNode, san: string, p: BuildParams): Promise<BuiltNode | undefined> {
+    const mv = playSanNode(node.fen, san);
+    if (!mv) return undefined;
+    const best = await this.deps.engine.analyse(node.fen, { depth: BUILD_ENGINE_DEPTH });
+    const a = await this.deps.engine.analyse(node.fen, { depth: BUILD_ENGINE_DEPTH, searchMoves: [mv.engineUci] });
+    const bestValue = best.lines[0] ? scoreValue(best.lines[0].score) : 0;
+    const value = a.lines[0] ? scoreValue(a.lines[0].score) : bestValue;
+    if (bestValue - value > MAX_ENGINE_LOSS_CP) return undefined;
+    const child = this.attach(tree, node, mv, 'user', true, node.prob);
+    this.comment(p, child);
+    return child;
   }
 
   private makeNode(id: number, parent: number | null, ply: number, san: string, uci: string, fenBefore: string, fen: string, source: MoveSource, isUserMove: boolean, prob: number): BuiltNode {
@@ -314,6 +362,10 @@ export class RepertoireBuilder {
       if (node.prob * share < minProb) continue;
       const mv = playSanNode(node.fen, m.san);
       if (!mv) continue;
+      if (node.children.some((c) => tree.nodes[c]!.uci === mv.uci)) {
+        included += share; // the move of the line itself
+        continue;
+      }
       const child = this.attach(tree, node, mv, 'lichess', false, node.prob * share);
       this.comment(p, child);
       included += share;

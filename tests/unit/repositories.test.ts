@@ -36,7 +36,7 @@ describe('schema and settings', () => {
     await migrate(repos.db);
     await migrate(repos.db);
     const v = await repos.db.select<{ value: string }>(`SELECT value FROM meta WHERE key='schema_version'`);
-    expect(v[0]!.value).toBe('13');
+    expect(v[0]!.value).toBe('14');
   });
   it('returns defaults and stores overrides', async () => {
     const s = await repos.settings.load();
@@ -53,7 +53,7 @@ describe('openings, trees and cards', () => {
     const loaded = (await repos.openings.getTree(id, 'black'))!;
     // the moves come back as they went in; roles are checked separately
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the three flags are removed on purpose
-  const strip = ({ main, trained, decided, ...rest }: MoveNodeData) => rest;
+  const strip = ({ main, trained, decided, parked, ...rest }: MoveNodeData) => rest;
     expect(loaded.nodes.map(strip)).toEqual(tree.nodes.map(strip));
     // Caro-Kann has variations: the second move of a position is set aside (not asked about, nothing to answer)
     expect(loaded.nodes.some((n) => n.isUserMove && n.main === false && n.decided === true && n.trained === false)).toBe(true);

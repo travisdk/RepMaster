@@ -33,7 +33,9 @@ test('a line: model games in the panel, and the game opens where it leaves the l
 
   // nothing is looked up until the panel is opened
   expect(requests).toHaveLength(0);
-  await page.getByTestId('line-model').first().click();
+  // the master games of the move selected in the tree are under "More" (the end of the main line is selected by default)
+  await page.getByTestId('tree-more').locator('summary').click();
+  await page.getByTestId('tree-masters').click();
   await page.getByTestId('model-login-btn').click();
   await expect(page.getByTestId('model-followed')).toContainText('move 3');
   await expect(page.getByTestId('model-stops')).toContainText('From move 3');

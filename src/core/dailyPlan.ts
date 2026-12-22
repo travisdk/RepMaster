@@ -3,7 +3,7 @@
  * then new moves within the daily limit, then tactics). Pure: the UI only shows the numbers.
  */
 import { isProblem } from './drill';
-import type { DrillOpening } from './drill';
+import type { DrillCard, DrillOpening } from './drill';
 import { trainableNodeIds } from './repertoireChoice';
 import { buildLines } from './tree';
 import { isNewCard } from './srs';
@@ -42,6 +42,14 @@ export function todayPlan(input: PlanInput): TodayPlan {
   const tactics = Math.max(0, input.tactics);
   const total = reviews + newMoves + tactics;
   return { reviews, newMoves, extraNew: newCards - newMoves, tactics, total, done: total === 0 };
+}
+
+/** The status of one move the user plays (its card): the same words as a line uses. */
+export function cardStatus(card: DrillCard | undefined): LineStatus {
+  if (card && isProblem(card)) return 'stuck';
+  if (!card || isNewCard(card.state)) return 'new';
+  if (card.state.state === 2 && card.state.scheduledDays >= 7) return 'known';
+  return 'learning';
 }
 
 /** A line of the repertoire, as the user sees it: new, being learned, stuck, or known. */

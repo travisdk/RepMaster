@@ -11,7 +11,7 @@ import { extendOpening } from '../data/builtRepertoire';
 import { loadWikiIndex } from '../data/wikibooks';
 import { useApp } from './app';
 import { useClosePage } from './keepAlive';
-import { COVERAGE_KEY, TreeView } from './BuildGuide';
+import { BuildTreeView, COVERAGE_KEY } from './BuildGuide';
 import { Page, ProgressBar } from './components';
 import { levelFor } from './extendUi';
 import { useAsync } from './hooks';
@@ -220,20 +220,20 @@ export function ExtendPage({ id, node }: { id: number; node: number }) {
           {t('extendSummary', { n: moves, pct })}
         </p>
         <p className="muted">{t('previewHint')}</p>
-        {branch && <TreeView tree={branch} id={0} busy={busy} onRemove={(nid) => setBranch(removeBranch(branch, nid))} onSwap={(nid, c) => void swap(nid, c)} />}
+        <div className="preview-bar" role="group" aria-label={t('previewBar')} data-testid="extend-bar">
+          <button className="btn primary huge" disabled={busy || adding || moves === 0} onClick={() => void add()} data-testid="extend-add">
+            {t('extendAdd')}
+          </button>
+          <button className="btn ghost" onClick={() => go({ name: 'opening', id })} data-testid="extend-cancel">
+            {t('cancel')}
+          </button>
+        </div>
+        {branch && <BuildTreeView tree={branch} id={0} busy={busy} onRemove={(nid) => setBranch(removeBranch(branch, nid))} onSwap={(nid, c) => void swap(nid, c)} />}
         {busy && (
           <p className="muted" role="status">
             <span className="spinner" aria-hidden /> {t('previewRebuilding')}
           </p>
         )}
-        <p className="actions">
-          <button className="btn primary huge" disabled={busy || adding || moves === 0} onClick={() => void add()} data-testid="extend-add">
-            {t('extendAdd')}
-          </button>
-          <button className="btn ghost" onClick={() => go({ name: 'opening', id })}>
-            {t('cancel')}
-          </button>
-        </p>
       </div>
     </Page>
   );

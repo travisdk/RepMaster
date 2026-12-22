@@ -63,6 +63,7 @@ test('analysis from Learn: play a variation, see lines in plain words and arrows
   await expect(page.getByTestId('an-move').nth(2)).toHaveClass(/on/);
   await mv(page, 'g8', 'f6'); // a new answer to 2.Nf3, next to the line that was put in
   await page.keyboard.press('ArrowLeft');
+  await expect(page.getByTestId('an-move').nth(2)).toHaveClass(/on/); // back at 2.Nf3 before the next move is played
   await mv(page, 'd7', 'd6'); // and one more
   await expect(page.getByTestId('move-list')).toContainText('(');
   await expect(page.getByTestId('make-main')).toBeEnabled();

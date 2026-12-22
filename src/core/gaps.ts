@@ -75,7 +75,8 @@ export async function findGaps(tree: OpeningTree, explorer: ExplorerClient, o: F
         }
         continue;
       }
-      for (const c of node.children) queue.push({ id: c, prob });
+      // a parked branch is not searched; a position whose moves are all parked is where the user stopped on purpose
+      for (const c of node.children) if (!tree.nodes[c]!.parked) queue.push({ id: c, prob });
       continue;
     }
     const res = await explorer.query({ source: 'lichess', fen: node.fen, ratings: o.ratings, speeds: o.speeds ?? DEFAULT_SPEEDS });
@@ -86,7 +87,7 @@ export async function findGaps(tree: OpeningTree, explorer: ExplorerClient, o: F
       if (p < min) continue;
       const child = node.children.map((i) => tree.nodes[i]!).find((n) => n.san === m.san);
       if (child) {
-        queue.push({ id: child.id, prob: p });
+        if (!child.parked) queue.push({ id: child.id, prob: p }); // a parked branch is not a gap either
         continue;
       }
       const mv = playSanNode(node.fen, m.san);

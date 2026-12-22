@@ -9,8 +9,10 @@ import { meetsOpening } from '../core/colors';
 import { arrowVisible, attempt, autoStep, back, isLearned, learnTiming, nextRound, pending, show, startLine } from '../core/learnFlow';
 import type { FlowMove } from '../core/learnFlow';
 import { matchByMoves } from '../core/matching';
-import { buildLines, fensAlong } from '../core/tree';
-import { lineStatus, summarizeLine } from '../core/lineOverview';
+import { buildLines, fensAlong, pathTo } from '../core/tree';
+import { moveMark } from '../core/treeView';
+import type { DrillCard } from '../core/drill';
+import { NotationTree } from './MoveTree';
 import { isGentle, judgeMove } from '../core/moveJudge';
 import type { MoveVerdict } from '../core/moveJudge';
 import { trainableNodeIds } from '../core/repertoireChoice';
@@ -41,6 +43,7 @@ interface LearnData {
   row: UserOpeningRow;
   tree: OpeningTree;
   learned: Set<number>;
+  cards: Map<number, DrillCard>;
 }
 
 export function LearnPage({ id, focusNode }: { id: number; focusNode?: number }) {
@@ -50,7 +53,9 @@ export function LearnPage({ id, focusNode }: { id: number; focusNode?: number })
     if (!row) return undefined;
     const tree = await repos.openings.getTree(id, row.color);
     const learned = await repos.openings.learnedLines(id);
-    return tree ? { row, tree, learned } : undefined;
+    if (!tree) return undefined;
+    const [opening] = await repos.cards.loadAll([row], new Map([[id, tree]]));
+    return { row, tree, learned, cards: opening?.cards ?? new Map() };
   }, [id]); // not reloaded on data changes: that would reset the position mid-lesson
   if (!data) return <main className="page" />;
   return (
@@ -111,8 +116,10 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   const [learnedLines, setLearnedLines] = useState(data.learned);
   const [meetNote, setMeetNote] = useState(false);
   const [showModel, setShowModel] = useState(false);
-  const [overviewOpen, setOverviewOpen] = useState(false);
-  const summaries = useMemo(() => lines.map((l) => summarizeLine(tree, l)), [lines, tree]);
+  // the cards of the opening, reloaded when a line is learned, so the tree's marks follow
+  const [cards, setCards] = useState(data.cards);
+  // the branches the repertoire tree has open (the way to the move shown is always open)
+  const [treeOpen, setTreeOpen] = useState<Set<number>>(() => new Set());
   const marking = useRef(false);
   const nextRef = useRef<HTMLButtonElement>(null);
   const flip = useFlip(row.color);
@@ -178,6 +185,8 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
     (async () => {
       const created = await repos.cards.ensureCards(id, userMoveIds(tree, nodes), Date.now());
       await repos.openings.markLineLearned(id, leaf, Date.now());
+      const [fresh] = await repos.cards.loadAll([row], new Map([[id, tree]]));
+      if (fresh) setCards(fresh.cards);
       setLearnedLines((s) => new Set(s).add(leaf));
       setAddedNow(created);
       if (created > 0) sounds.done();
@@ -256,7 +265,17 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
     setFlow(startLine(movesOf(n), { from: lines[n]!.newFrom, passes: settings.learnPasses }));
     setAddedNow(null);
     setMsg(undefined);
-    setOverviewOpen(false);
+  };
+  // the move the tree marks: the one the lesson has just played (none before the first move)
+  const treeSel = flow.step > 0 ? nodes[flow.step - 1] ?? 0 : 0;
+  // the branches on the way to the move marked are open, so it is in view
+  useEffect(() => setTreeOpen((prev) => new Set([...prev, ...pathTo(tree, treeSel)])), [tree, treeSel]);
+  // the whole-tree panel is open on a wide window, folded on a narrow one; the reader can open it either way
+  const [treePanel, setTreePanel] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
+  // a move of the tree clicked: its line is opened, the same way "Next line" opens one
+  const pickFromTree = (nid: number) => {
+    const i = lines.findIndex((l) => l.nodes.includes(nid));
+    if (i >= 0) openLine(i);
   };
   const nextLine = () => {
     if (lineIdx < lines.length - 1) openLine(lineIdx + 1);
@@ -268,16 +287,15 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
     if (done) nextRef.current?.focus({ preventScroll: true });
   }, [done]);
 
-  // while the list of lines is open, the keys belong to it: Escape closes the list, the lesson keys wait
   useKeys(
     {
-      ArrowLeft: () => !overviewOpen && goBack(),
-      Escape: () => (overviewOpen ? setOverviewOpen(false) : onDone()),
-      ArrowRight: () => !overviewOpen && done && nextLine(),
-      Enter: () => !overviewOpen && done && nextLine(),
-      ' ': () => !overviewOpen && done && nextLine(),
+      ArrowLeft: () => goBack(),
+      Escape: () => onDone(),
+      ArrowRight: () => done && nextLine(),
+      Enter: () => done && nextLine(),
+      ' ': () => done && nextLine(),
     },
-    [flow, lineIdx, overviewOpen],
+    [flow, lineIdx],
   );
 
   // at the end of a line that real games go on from: offer to build on (in the background, never in the way)
@@ -399,6 +417,28 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
             )}
           />
 
+          {/* the whole repertoire, the move being played marked; a click opens the line through that move */}
+          <details className="learn-tree" data-testid="learn-tree" open={treePanel} onToggle={(e) => setTreePanel(e.currentTarget.open)}>
+            <summary>{t('learnTreeHeading')}</summary>
+            <NotationTree
+              tree={tree}
+              selected={treeSel}
+              onSelect={pickFromTree}
+              open={treeOpen}
+              onToggle={(nid) =>
+                setTreeOpen((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(nid)) next.delete(nid);
+                  else next.add(nid);
+                  return next;
+                })
+              }
+              mark={(nid) => moveMark(tree, nid, cards)}
+              label={t('learnTreeHeading')}
+              testId="learn-tree-moves"
+            />
+          </details>
+
           {done && (
             <div className="line-done" data-testid="line-done">
               <strong>{t('lineDone')}</strong>
@@ -438,33 +478,6 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
                   {t('learnSkip')}
                 </button>
               )}
-              <div className="line-overview-wrap">
-                <button className="link-button" onClick={() => setOverviewOpen((v) => !v)} aria-expanded={overviewOpen} aria-controls="line-overview" data-testid="learn-lines-toggle">
-                  {t('allLines', { n: lines.length })}
-                </button>
-                {overviewOpen && (
-                  <ul id="line-overview" className="line-overview" data-testid="line-overview" aria-label={t('allLines', { n: lines.length })}>
-                    {summaries.map((s, i) => {
-                      const status = lineStatus(learnedLines.has(lines[i]!.nodes.at(-1)!), i === lineIdx);
-                      const label = t(status === 'learned' ? 'lineLearned' : status === 'current' ? 'lineCurrent' : 'lineStatusNew');
-                      return (
-                        <li key={i}>
-                          <button className="line-row" data-testid="line-row" data-index={i} data-status={status} aria-current={i === lineIdx ? 'true' : undefined} title={s.full} onClick={() => openLine(i)}>
-                            <span className="line-mark" aria-hidden>
-                              {status === 'learned' ? '✓' : status === 'current' ? '▶' : '·'}
-                            </span>
-                            <span className="line-text">
-                              {s.note && <span className="line-note muted">{s.note}</span>}
-                              <span className="line-moves">{s.short}</span>
-                            </span>
-                            <span className="sr-only"> {label}</span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
             </div>
             {done && isLast && (
               <button className="btn ghost" onClick={() => go({ name: 'drill', ids: [id] })} data-testid="start-drill">
