@@ -89,3 +89,62 @@ test('the top bar is exactly as high on every screen, with or without the Back b
   heights.add(Math.round((await bar.boundingBox())!.height));
   expect([...heights], 'one height only').toHaveLength(1);
 });
+
+/** The controls of the top bar that are on screen, with their boxes: the logo, the items, "More", Back and the gear. */
+async function barControls(page: Page) {
+  const out: { name: string; x: number; y: number; width: number; height: number }[] = [];
+  const els = page.locator('header.topbar .brand, header.topbar nav > .nav-item, header.topbar nav .more > button, header.topbar [data-testid="back"], header.topbar [data-testid="nav-settings"]');
+  for (const el of await els.all()) {
+    const b = await el.boundingBox();
+    if (!b || b.width === 0 || b.height === 0) continue;
+    out.push({ name: (await el.getAttribute('data-testid')) ?? (await el.getAttribute('class')) ?? 'control', ...b });
+  }
+  return out;
+}
+
+for (const width of [320, 390, 768, 1280]) {
+  test(`${width} px: no control of the top bar overlaps another, and every menu item can be reached`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/');
+    await expect(page.getByTestId('nav-settings')).toBeVisible();
+    await page.getByTestId('nav-repertoire').or(page.getByTestId('nav-more')).first().click(); // a screen with the Back button in the bar
+    if (await page.getByTestId('nav-more-menu').isVisible()) await page.getByTestId('nav-repertoire').click();
+    await expect(page.getByTestId('back')).toBeVisible();
+
+    const controls = await barControls(page);
+    expect(controls.length, 'the bar has its controls').toBeGreaterThanOrEqual(4);
+    for (const c of controls) {
+      expect(c.x, `${c.name} starts inside the window`).toBeGreaterThanOrEqual(-0.5);
+      expect(c.x + c.width, `${c.name} ends inside the window`).toBeLessThanOrEqual(width + 0.5);
+    }
+    for (let i = 0; i < controls.length; i++) {
+      for (let j = i + 1; j < controls.length; j++) {
+        const a = controls[i]!;
+        const b = controls[j]!;
+        const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        expect(overlapX > 0.5 && overlapY > 0.5, `${a.name} and ${b.name} do not overlap`).toBe(false);
+      }
+    }
+    await expectOneLine(page);
+
+    // every item is in the bar, or in "More", where it is inside the window
+    for (const name of ITEMS) {
+      const inBar = await page.locator(`header.topbar nav > [data-testid="nav-${name}"]`).count();
+      if (inBar) {
+        await expect(page.getByTestId(`nav-${name}`)).toBeVisible();
+        continue;
+      }
+      await page.getByTestId('nav-more').click();
+      const item = page.getByTestId('nav-more-menu').getByTestId(`nav-${name}`);
+      await expect(item).toBeVisible();
+      const b = (await item.boundingBox())!;
+      expect(b.x, `${name} in More starts inside the window`).toBeGreaterThanOrEqual(-0.5);
+      expect(b.x + b.width, `${name} in More ends inside the window`).toBeLessThanOrEqual(width + 0.5);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('nav-more-menu')).toHaveCount(0);
+    }
+
+    if (width === 390 || width === 320) await page.locator('header.topbar').screenshot({ path: `docs/screenshots/${width === 390 ? '72-topbar-390' : '73-topbar-320'}.png` });
+  });
+}

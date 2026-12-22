@@ -34,6 +34,8 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
   const host = useRef<HTMLDivElement>(null);
   const cg = useRef<Api | null>(null);
   const lastNonce = useRef(nonce);
+  // the arrows the board is to show; drawn only while the board has a size (a hidden page gives chessground a width of 0 and NaN coordinates)
+  const autoShapes = useRef<DrawShape[]>([]);
   const onMove = useRef(interactive?.onMove);
   onMove.current = interactive?.onMove;
 
@@ -64,7 +66,11 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
     let frame = 0;
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => api.redrawAll());
+      frame = requestAnimationFrame(() => {
+        if (!host.current || host.current.clientWidth === 0) return;
+        api.set({ drawable: { autoShapes: autoShapes.current } });
+        api.redrawAll();
+      });
     });
     ro.observe(host.current);
     return () => {
@@ -87,6 +93,8 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
       brush: BRUSH[s.color],
     }));
     if (arrow) auto.push({ orig: arrow.orig as Key, dest: arrow.dest as Key, brush: BRUSH[arrow.color ?? 'green'] });
+    autoShapes.current = auto;
+    const sized = !!host.current && host.current.clientWidth > 0;
     let dests: Map<Key, Key[]> | undefined;
     if (interactive) {
       try {
@@ -106,7 +114,7 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
         color: interactive?.color,
         dests: dests ?? new Map(),
       },
-      drawable: { autoShapes: auto },
+      drawable: { autoShapes: sized ? auto : [] },
     });
     // After a rejected move the piece snaps back; forget the selection so the next click starts fresh.
     if (nonce !== lastNonce.current) {

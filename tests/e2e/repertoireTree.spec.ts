@@ -206,9 +206,16 @@ test('a long tree scrolls inside its own box at 1180 x 800, and the actions of t
   const tree = page.getByTestId('notation-tree');
   const [scrollH, clientH] = await tree.evaluate((el) => [el.scrollHeight, el.clientHeight]);
   expect(scrollH).toBeGreaterThan(clientH); // it scrolls by itself, instead of making the page long
+  // the clicks above may have moved the page a little to reach a "+" (the page is taller than the window): start from the top
+  await page.evaluate(() => window.scrollTo(0, 0));
   const bar = (await page.getByTestId('tree-bar').boundingBox())!;
   expect(bar.y + bar.height).toBeLessThanOrEqual(800);
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  // selecting the last move of the tree scrolls the tree's own box to it, and never the page (the click is made in the
+  // page, so that the test does not scroll anything by itself)
+  await tree.getByTestId('nt-move').last().evaluate((el) => (el as HTMLElement).click());
+  await expect.poll(() => tree.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(page.locator('[data-testid="notation-tree"] [aria-selected="true"]')).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
 test('1180 x 800 and 390 x 844: the tree and its actions fit, with no sideways scrolling', async ({ page }) => {

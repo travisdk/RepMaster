@@ -680,3 +680,13 @@ label[for] + :is(input, textarea, select) { display: block; width: 100%; box-siz
   .two-col.learn > .col-side[data-done='true'] { position: static; max-height: none; overflow: visible; padding-bottom: 1.2rem; }
   .learn-tree .notation-tree { flex: 1 1 auto; max-height: none; min-height: 3rem; }
 }
+
+/* Narrow screens: "Back" is an arrow alone, and below 480 px the logo has no name beside it, so the menu has room for "More"
+   and nothing in the bar lies over anything else. The menu measures the room it is given (fitNav in navLayout.ts). */
+@media (max-width: 640px) {
+  .topbar .back .back-text { display: none; }
+  .topbar .back { padding-left: 0.7rem; padding-right: 0.7rem; }
+}
+@media (max-width: 480px) {
+  .topbar .brand .brand-name { display: none; }
+}

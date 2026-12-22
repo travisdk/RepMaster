@@ -108,19 +108,23 @@ export async function mockNetwork(page: Page, mocks: Mocks = { explorer: 'auth',
 const FILES = 'abcdefgh';
 /** Click-click a move on the board (chessground supports click to select, click to move). */
 export async function playMove(page: Page, testId: string, from: string, to: string, orientation: 'white' | 'black' = 'white') {
-  const box = (await page.getByTestId(testId).boundingBox())!;
-  const sq = box.width / 8;
-  const pos = (s: string) => {
-    const f = FILES.indexOf(s[0]!);
-    const r = Number(s[1]) - 1;
-    const x = orientation === 'white' ? f : 7 - f;
-    const y = orientation === 'white' ? 7 - r : r;
-    return { x: box.x + (x + 0.5) * sq, y: box.y + (y + 0.5) * sq };
-  };
-  const a = pos(from);
-  const b = pos(to);
-  await page.mouse.click(a.x, a.y);
-  await page.mouse.click(b.x, b.y);
+  // A point on the board is given relative to the board, and Playwright finds the board at the moment of each click: it waits
+  // until the board has stopped moving, brings it into view and sees that nothing lies over the point. A position read from the page
+  // beforehand would be wrong if the page was still settling (text coming in, a window that has just changed size).
+  const board = page.getByTestId(testId);
+  const size = (await board.boundingBox())!.width;
+  await board.click({ position: squareCentre(size, from, orientation) });
+  await board.click({ position: squareCentre(size, to, orientation) });
+}
+
+/** The middle of a square, in pixels from the top left corner of a square board `size` pixels wide. */
+function squareCentre(size: number, square: string, orientation: 'white' | 'black') {
+  const sq = size / 8;
+  const f = FILES.indexOf(square[0]!);
+  const r = Number(square[1]) - 1;
+  const x = orientation === 'white' ? f : 7 - f;
+  const y = orientation === 'white' ? 7 - r : r;
+  return { x: (x + 0.5) * sq, y: (y + 0.5) * sq };
 }
 
 export const SAN_SQUARES: Record<string, [string, string]> = {
@@ -216,18 +220,14 @@ export async function playLearnLine(page: Page, orientation: 'white' | 'black' =
 
 /** Drag a piece from one square to another (the other way to move a piece than click, click). */
 export async function dragMove(page: Page, testId: string, from: string, to: string, orientation: 'white' | 'black' = 'white') {
-  const box = (await page.getByTestId(testId).boundingBox())!;
-  const sq = box.width / 8;
-  const pos = (s: string) => {
-    const f = FILES.indexOf(s[0]!);
-    const r = Number(s[1]) - 1;
-    return { x: box.x + ((orientation === 'white' ? f : 7 - f) + 0.5) * sq, y: box.y + ((orientation === 'white' ? 7 - r : r) + 0.5) * sq };
-  };
-  const a = pos(from);
-  const b = pos(to);
-  await page.mouse.move(a.x, a.y);
+  // as in playMove: every point is found by Playwright when the pointer is moved there, from the board as it is then
+  const board = page.getByTestId(testId);
+  const size = (await board.boundingBox())!.width;
+  const a = squareCentre(size, from, orientation);
+  const b = squareCentre(size, to, orientation);
+  await board.hover({ position: a });
   await page.mouse.down();
-  await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
-  await page.mouse.move(b.x, b.y, { steps: 4 });
+  await board.hover({ position: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } });
+  await board.hover({ position: b });
   await page.mouse.up();
 }

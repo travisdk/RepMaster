@@ -196,6 +196,11 @@ test('piece symbols in the move list, chosen in Settings; no quit button outside
   await page.getByTestId('nav-analysis').click();
   await page.getByTestId('new-position').click(); // the board is kept after leaving the page
   await page.getByTestId('new-start').click();
+  await expect(page.getByTestId('move-list')).toContainText('No moves yet.'); // the new position is in place
+  // the analysis of the new position fills in under the board and the page grows; the board is not moved
+  // until that is done, so the drag below starts from where the board really is
+  await expect(page.getByTestId('engine-line').first()).toBeVisible();
+  await expect(page.getByTestId('engine-depth')).toBeVisible();
   await dragMove(page, 'analysis-board', 'e2', 'e4');
   await expect(page.getByTestId('move-list')).toContainText('e4');
   expect(errors).toEqual([]);

@@ -5,7 +5,7 @@ import type { Locator, Page } from '@playwright/test';
 import { Chess } from 'chessops/chess';
 import { parseFen } from 'chessops/fen';
 import { makeSquare, makeUci, parseUci } from 'chessops/util';
-import { SAN_SQUARES, continueAfterImport, mockNetwork, playExpected, playMove } from './helpers';
+import { SAN_SQUARES, continueAfterImport, mockNetwork, playMove } from './helpers';
 import type { PuzzleFile } from '../../src/core/puzzleData';
 import { treeFromPgn } from '../../src/core/pgn';
 import { SIMPLE_WHITE_PGN } from '../fixtures/pgn';
@@ -147,7 +147,9 @@ test('"About this position" from Wikibooks on the opening page and in Learn mode
   await page.getByTestId('learn-this').first().click();
   await continueAfterImport(page);
   await expect(page.getByTestId('learn-board')).toBeVisible();
-  await playExpected(page, 'black'); // the app plays 1. e4, I play 1... c6
+  // the app plays 1. e4; while it is my turn the card holds the study's comment on the move asked for (1... c6),
+  // and it stays until I play: after my move the app answers and the card moves on to the next move
+  await expect(page.getByTestId('learn-prompt')).toHaveAttribute('data-phase', 'waiting');
   await expect(page.getByTestId('comment')).toContainText('The Caro-Kann.');
   const box = page.getByTestId('about-position');
   await expect(box).toBeVisible();

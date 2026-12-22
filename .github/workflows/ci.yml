@@ -42,6 +42,16 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium webkit
       - name: End-to-end tests
         run: pnpm e2e
+      - name: Keep the traces of a failed end-to-end run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-${{ matrix.os }}
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Build the browser version for /app/
         if: runner.os == 'Linux'
         run: pnpm build --base=/app/

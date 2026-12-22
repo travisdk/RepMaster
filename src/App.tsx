@@ -205,12 +205,13 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
       <div className={`app theme-${settings.boardTheme} pieces-${settings.pieceSet}`}>
         <header className="topbar">
           <button className="brand" onClick={() => go({ name: 'home' })} aria-label={APP_NAME}>
-            <LogoMark size={24} /> {APP_NAME}
+            <LogoMark size={24} /> <span className="brand-name">{APP_NAME}</span>
           </button>
           <TopNav />
           {stack.length > 1 && (
-            <button className="btn ghost back" onClick={back} data-testid="back">
-              ← {t('back')}
+            <button className="btn ghost back" onClick={back} aria-label={t('back')} title={t('back')} data-testid="back">
+              <span aria-hidden="true">←</span>
+              <span className="back-text"> {t('back')}</span>
             </button>
           )}
           <button
