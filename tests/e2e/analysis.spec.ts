@@ -59,12 +59,20 @@ test('analysis from Learn: play a variation, see lines in plain words and arrows
   expect(firstMove).toBeTruthy();
 
   // variations: go back, play another move: a variation in brackets; delete it again; make it the main line
+  // The computer chooses its first line itself (and the order of its lines can change while the page is read), so the test cannot
+  // know which answer to 2.Nf3 was put in. It reads it from the list of moves, where the line now stands. Playing that same answer
+  // again would only step into it and add no move: the two new answers are taken from those that are not that one.
+  const putIn = (await page.getByTestId('an-move').nth(3).innerText()).trim();
+  const answers: [string, string, string][] = [['g8', 'f6', 'Nf6'], ['b8', 'c6', 'Nc6'], ['d7', 'd6', 'd6'], ['f8', 'c5', 'Bc5']];
+  const fresh = answers.filter(([, , san]) => san !== putIn);
+  const [a1, b1] = fresh[0]!;
+  const [a2, b2] = fresh[1]!;
   await page.keyboard.press('ArrowLeft');
   await expect(page.getByTestId('an-move').nth(2)).toHaveClass(/on/);
-  await mv(page, 'g8', 'f6'); // a new answer to 2.Nf3, next to the line that was put in
+  await mv(page, a1, b1); // a new answer to 2.Nf3, next to the line that was put in
   await page.keyboard.press('ArrowLeft');
   await expect(page.getByTestId('an-move').nth(2)).toHaveClass(/on/); // back at 2.Nf3 before the next move is played
-  await mv(page, 'd7', 'd6'); // and one more
+  await mv(page, a2, b2); // and one more
   await expect(page.getByTestId('move-list')).toContainText('(');
   await expect(page.getByTestId('make-main')).toBeEnabled();
   await page.getByTestId('make-main').click();

@@ -23,6 +23,8 @@ export function TopNav() {
   const navRef = useRef<HTMLElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<NavFit | undefined>();
+  // the width the choice was made for: when it is the width the menu has now, the choice is up to date
+  const [fitWidth, setFitWidth] = useState<number | undefined>();
   const [open, setOpen] = useState(false);
   const labels = NAV_ORDER.map((n) => t(LABEL[n])).join('|');
 
@@ -37,6 +39,7 @@ export function TopNav() {
       const gap = parseFloat(getComputedStyle(nav).columnGap || '0') || 0;
       const next = fitNav(widths, nav.clientWidth, more, gap);
       setFit((prev) => (prev && prev.visible.join() === next.visible.join() ? prev : next));
+      setFitWidth(nav.clientWidth);
     };
     compute();
     const observer = new ResizeObserver(compute);
@@ -67,7 +70,7 @@ export function TopNav() {
   const moreActive = overflow.some((n) => n === route.name);
 
   return (
-    <nav ref={navRef} className={fit ? '' : 'measuring'} data-fit={fit ? 'ready' : 'measuring'} data-overflow={overflow.length}>
+    <nav ref={navRef} className={fit ? '' : 'measuring'} data-fit={fit ? 'ready' : 'measuring'} data-fit-width={fitWidth} data-overflow={overflow.length}>
       {visible.map((n) => item(n))}
       {overflow.length > 0 && (
         <div className="more">
