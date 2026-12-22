@@ -78,7 +78,7 @@ test('"Play the first moves yourself": 1.d4 d5 2.Bf4 as white, built with 1...Nf
   await page.getByTestId('build-from-repertoire').click();
   await playLine(page);
   // the name is suggested from the last opening of the catalog on the way, and can be changed
-  await expect(page.getByTestId('you-are-in')).not.toContainText('Out of book');
+  await expect(page.getByTestId('you-are-in')).not.toContainText('Not a named opening');
   const suggested = await page.getByTestId('own-name').inputValue();
   expect(suggested.length).toBeGreaterThan(3);
   await page.getByTestId('color-white').click();

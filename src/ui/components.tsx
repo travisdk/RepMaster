@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { recognizeAlong } from '../core/catalog';
+import { whereAmI } from '../core/catalog';
+import type { WhereAmI } from '../core/catalog';
 import type { CatalogOpening } from '../core/types';
 import { openExternal } from '../data/http';
 import { useApp } from './app';
@@ -38,15 +39,20 @@ export function ProgressBar({ value, label }: { value: number; label?: string })
   );
 }
 
-/** "You are in: Caro-Kann Defense: Advance Variation (B12)" for the current position(s). */
+/**
+ * "You are in: Caro-Kann Defense: Advance Variation (B12)" for the current position(s). Before the first move it says
+ * "Starting position"; beyond the catalog it keeps the last known opening and says "out of book"; with no known opening
+ * on the way it says "Not a named opening".
+ */
 export function YouAreIn({ fens, opening }: { fens?: string[]; opening?: CatalogOpening }) {
   const { catalog, t } = useApp();
-  const found = opening ?? (fens ? recognizeAlong(catalog, fens) : undefined);
+  const where: WhereAmI = opening ? { kind: 'known', opening, outOfBook: false } : whereAmI(catalog, fens ?? []);
   return (
-    <div className="you-are-in" data-testid="you-are-in">
+    <div className="you-are-in" data-testid="you-are-in" data-where={where.kind === 'known' && where.outOfBook ? 'out-of-book' : where.kind}>
       <span className="label">{t('youAreIn')}</span>
-      <span className="name">{found ? found.name : t('outOfBook')}</span>
-      {found && <span className="eco">{found.eco}</span>}
+      <span className="name">{where.kind === 'start' ? t('startingPosition') : where.kind === 'none' ? t('notNamedOpening') : where.opening.name}</span>
+      {where.kind === 'known' && <span className="eco">{where.opening.eco}</span>}
+      {where.kind === 'known' && where.outOfBook && <span className="out-of-book">· {t('outOfBookSuffix')}</span>}
     </div>
   );
 }

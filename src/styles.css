@@ -608,7 +608,8 @@ label[for] + :is(input, textarea, select) { display: block; width: 100%; box-siz
   .tree-bar-actions .btn { flex: 1 1 auto; }
 }
 .learn-tree { margin: 0.6rem 0; }
-.learn-tree summary { cursor: pointer; font-weight: 600; }
+.learn-tree-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
+.learn-tree-toggle { border: 0; background: none; padding: 0.2rem 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; }
 .drill-played { overflow-wrap: anywhere; }
 
 /* ---- the opening page: one row of compact buttons, the tree under it as the main content ---- */
@@ -638,3 +639,44 @@ label[for] + :is(input, textarea, select) { display: block; width: 100%; box-siz
 }
 .own-start .field-row { display: grid; gap: 0.3rem; }
 .own-start .field-row input { width: 100%; box-sizing: border-box; }
+.you-are-in .out-of-book { color: var(--muted, #6b6b6b); font-size: 0.9em; white-space: nowrap; }
+
+/* ---- focus view: a folded branch is one short row ---- */
+.nt-var.folded { display: flex; align-items: baseline; gap: 0.15rem; white-space: nowrap; }
+.nt-var.folded.parked { opacity: 0.5; }
+.nt-var.folded .nt-dot { align-self: center; margin-left: 0.2rem; }
+.nt-fold { min-width: 1.3rem; font-weight: 700; }
+.nt-fold:disabled { cursor: default; opacity: 0.45; }
+.nt-count { font-size: 0.85em; font-variant-numeric: tabular-nums; margin-left: 0.15rem; }
+.tree-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
+.tree-head h3 { margin: 0.2rem 0 0; }
+.tree-fold-buttons { display: inline-flex; gap: 0.3rem; }
+/* the tree scrolls inside its own box, so the page (and the board) stays where it is */
+.notation-tree { overflow-y: auto; scrollbar-gutter: stable; }
+.learn-tree .notation-tree { max-height: 40vh; }
+@media (max-width: 900px) {
+  .tree-section .notation-tree { max-height: 45vh; min-height: 6rem; }
+}
+/* a move list with no moves yet (the first move of a line) shows nothing at all: no empty white box */
+.movelist.empty:empty { border: 0; padding: 0; background: none; min-height: 0; }
+
+/* ---- Learn, wide window: the right column is as tall as the window, and the tree panel takes what is left between the
+   move list and the action line (with a scroll of its own), so the current move in the tree is always in view and is
+   never cut off by the action line ---- */
+@media (min-width: 901px) {
+  .two-col.learn > .col-side { display: flex; flex-direction: column; gap: 0.45rem; position: sticky; top: 5.4rem; max-height: calc(100vh - 11rem); overflow-y: auto; padding-bottom: 0; }
+  .two-col.learn > .col-side > * { flex: none; }
+  /* the texts give way before the tree does: four lines with "Show more", and a scroll of their own when they are opened */
+  .two-col.learn > .col-side > .comment-card, .two-col.learn > .col-side > .explain-box { flex: 0 0.3 auto; min-height: 4.5rem; overflow-y: auto; margin: 0; }
+  .two-col.learn > .col-side > .extend-box { margin: 0; }
+  .two-col.learn > .col-side .fold-text.clamped { -webkit-line-clamp: 4 !important; }
+  .two-col.learn > .col-side > .learn-tree { flex: 0 3 auto; min-height: 8rem; margin: 0; position: relative; }
+  /* the action line: ordinary buttons, so the tree above has the room */
+  .two-col.learn .action-line { padding: 0.4rem 0 0.2rem; gap: 0.2rem; }
+  .two-col.learn .action-line .btn.huge { padding: 0.55rem 1.2rem; font-size: 1.05rem; border-radius: 12px; }
+  .two-col.learn > .col-side > .learn-tree { display: flex; flex-direction: column; }
+  .two-col.learn > .col-side > .learn-tree[data-open='false'] { flex: none; min-height: 0; }
+  /* a finished line has more under it (the result, the offers): the column is as long as it needs to be, and the page scrolls */
+  .two-col.learn > .col-side[data-done='true'] { position: static; max-height: none; overflow: visible; padding-bottom: 1.2rem; }
+  .learn-tree .notation-tree { flex: 1 1 auto; max-height: none; min-height: 3rem; }
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTree, parseChapters } from '../../src/core/pgn';
-import { DEFAULT_SHOWN, defaultSelection, linesPassing, mainLine, moveMark, nextSelection, nodesOf } from '../../src/core/treeView';
+import { DEFAULT_SHOWN, branchIsOpen, branchMark, defaultSelection, linesBelow, linesPassing, mainLine, moveMark, nextSelection, nodesOf, variationIds } from '../../src/core/treeView';
+import type { MoveMark } from '../../src/core/treeView';
 import { buildLines } from '../../src/core/tree';
 import { trainableNodeIds } from '../../src/core/repertoireChoice';
 import type { DrillCard } from '../../src/core/drill';
@@ -126,5 +127,35 @@ describe('the lines a move gets', () => {
     expect(moves.has(at(tree, 'a6', 6))).toBe(true);
     expect(moves.has(at(tree, 'Bc5', 6))).toBe(true);
     expect(moves.has(at(tree, 'Nf6', 4))).toBe(false);
+  });
+});
+
+describe('focus view: folding', () => {
+  // 1.e4 e5 (1...c5 2.Nf3 (2.c3 d5) 2...d6) 2.Nf3 Nc6
+  const t = treeOf('1. e4 e5 (1... c5 2. Nf3 (2. c3 d5) 2... d6) 2. Nf3 Nc6');
+  it('knows the first move of every side branch', () => {
+    const sans = variationIds(t).map((i) => t.nodes[i]!.san);
+    expect(sans.sort()).toEqual(['c3', 'c5']);
+  });
+  it('counts the lines through a move', () => {
+    expect(linesBelow(t, at(t, 'e4', 1))).toBe(3);
+    const c5 = t.nodes.find((n) => n.san === 'c5')!.id;
+    expect(linesBelow(t, c5)).toBe(2);
+    expect(linesBelow(t, t.nodes.find((n) => n.san === 'Nc6')!.id)).toBe(1);
+  });
+  it('shows a branch open when it is on the way to the current move, or the reader opened it', () => {
+    const c5 = t.nodes.find((n) => n.san === 'c5')!.id;
+    expect(branchIsOpen(c5, new Set(), new Set())).toBe(false);
+    expect(branchIsOpen(c5, new Set([c5]), new Set())).toBe(true);
+    expect(branchIsOpen(c5, new Set(), new Set([c5]))).toBe(true);
+  });
+  it('gives a folded branch the status of what is in it', () => {
+    const c5 = t.nodes.find((n) => n.san === 'c5')!.id;
+    const mk = (m: MoveMark) => (id: number) => (t.nodes[id]!.isUserMove ? m : undefined);
+    expect(branchMark(t, c5, mk('known'))).toBe('known');
+    expect(branchMark(t, c5, mk('parked'))).toBe('parked');
+    expect(branchMark(t, c5, (id) => (t.nodes[id]!.san === 'Nf3' ? 'stuck' : mk('known')(id)))).toBe('stuck');
+    expect(branchMark(t, c5, (id) => (t.nodes[id]!.san === 'Nf3' ? 'new' : mk('known')(id)))).toBe('learning');
+    expect(branchMark(t, c5, () => undefined)).toBeUndefined();
   });
 });

@@ -41,7 +41,7 @@ export function OwnStart({ ucis, onUcis, color, onColor, name, onName }: { ucis:
           }}
           testId="own-board"
         />
-        <YouAreIn opening={found} />
+        <YouAreIn fens={line.fens} />
       </div>
       <div className="col-side">
         <h2>{t('buildOwnTitle')}</h2>

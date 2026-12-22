@@ -44,3 +44,17 @@ export function useKeys(handlers: Record<string, (e: KeyboardEvent) => void>, de
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, shown]);
 }
+
+/** Does a CSS media query match now (and when the window changes)? */
+export function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(query);
+    const on = () => setMatches(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return matches;
+}

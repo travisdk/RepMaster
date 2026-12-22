@@ -3,6 +3,7 @@ import { makeFen } from 'chessops/fen';
 import { parseSan } from 'chessops/san';
 import type { Position } from 'chessops/chess';
 import type { CatalogOpening } from './types';
+import { START_FEN } from './chessutil';
 import { epdOf } from './text';
 
 export interface RawOpening {
@@ -211,6 +212,24 @@ export function recognizeAlong(catalog: Catalog, fens: readonly string[]): Catal
     if (o) return o;
   }
   return undefined;
+}
+
+/** What "You are in" says about a line of positions. */
+export type WhereAmI =
+  /** No move played yet, from the standard start position. */
+  | { kind: 'start' }
+  /** The deepest opening the catalog knows along the line; `outOfBook` when the line has gone on beyond it. */
+  | { kind: 'known'; opening: CatalogOpening; outOfBook: boolean }
+  /** No position along the line is in the catalog. */
+  | { kind: 'none' };
+
+export function whereAmI(catalog: Catalog, fens: readonly string[]): WhereAmI {
+  if (fens.length <= 1 && (fens.length === 0 || epdOf(fens[0]!) === epdOf(START_FEN))) return { kind: 'start' };
+  for (let i = fens.length - 1; i >= 0; i--) {
+    const opening = recognize(catalog, fens[i]!);
+    if (opening) return { kind: 'known', opening, outOfBook: i < fens.length - 1 };
+  }
+  return { kind: 'none' };
 }
 
 /** The catalog group (family/variant/subvariant) an opening belongs to, at a given depth. */

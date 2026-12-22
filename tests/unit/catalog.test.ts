@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildCatalog, getGroup, parseTsv, recognize, recognizeAlong, splitName, suggestColor } from '../../src/core/catalog';
+import { buildCatalog, getGroup, parseTsv, recognize, recognizeAlong, splitName, suggestColor, whereAmI } from '../../src/core/catalog';
+import { playSanNode } from '../../src/core/repertoireBuilder';
 import { featuredEntries, resolveFeatured } from '../../src/core/featured';
 import { SMALL_TSV, realCatalog } from './helpers';
 
@@ -88,4 +89,40 @@ describe('real dataset', () => {
     expect(colorOf("King's Indian Defense")).toBe('black');
     expect(colorOf('Ruy Lopez')).toBe('white');
   });
+});
+
+describe('"You are in": what the box says', () => {
+  const c = buildCatalog(parseTsv(SMALL_TSV));
+  function realFen(moves: string): string {
+    let fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    for (const san of moves.split(' ').filter(Boolean)) fen = playSanNode(fen, san)!.fen;
+    return fen;
+  }
+  const line = (moves: string) => {
+    const out = [realFen('')];
+    const sans = moves.split(' ').filter(Boolean);
+    for (let i = 1; i <= sans.length; i++) out.push(realFen(sans.slice(0, i).join(' ')));
+    return out;
+  };
+
+  it('says "starting position" before the first move, with no opening and no ECO code', () => {
+    expect(whereAmI(c, line(''))).toEqual({ kind: 'start' });
+    expect(whereAmI(c, [])).toEqual({ kind: 'start' });
+  });
+
+  it('keeps the last known opening after the line has left the catalog, and says it is out of book', () => {
+    const w = whereAmI(c, line('e4 e5 Nf3 Nc6 Bc4 Nf6 d3')); // Italian Game, then two moves beyond it
+    expect(w).toMatchObject({ kind: 'known', outOfBook: true });
+    expect((w as { opening: { name: string; eco: string } }).opening).toMatchObject({ name: 'Italian Game', eco: 'C50' });
+  });
+
+  it('a position of the catalog itself is not "out of book"', () => {
+    expect(whereAmI(c, line('e4 c6'))).toMatchObject({ kind: 'known', outOfBook: false });
+  });
+
+  it('says "not a named opening" only when no position along the way is known', () => {
+    expect(whereAmI(c, line('a3 a6'))).toEqual({ kind: 'none' });
+    expect(whereAmI(c, ['8/8/8/8/8/8/8/K6k w - - 0 1'])).toEqual({ kind: 'none' }); // a position that is not the start
+  });
+
 });

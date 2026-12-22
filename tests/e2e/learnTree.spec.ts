@@ -41,7 +41,7 @@ const boxOf = async (page: Page, testId: string) => (await page.getByTestId(test
 test('Learn shows the whole repertoire: the move being played is marked, a click opens the line through a move', async ({ page }) => {
   await importLines(page);
   await page.setViewportSize({ width: 1180, height: 800 });
-  await expect(page.getByTestId('learn-tree')).toHaveAttribute('open', '');
+  await expect(page.getByTestId('learn-tree')).toHaveAttribute('data-open', 'true');
   await expect(page.getByTestId('learn-tree-moves')).toBeVisible();
 
   // after every move the tree marks the move the lesson is at: it is the current move of the move list. The opponent
@@ -78,7 +78,7 @@ test('390 x 844: the tree opens under the board, fits the width, and the board s
 
   const boardBefore = await boxOf(page, 'learn-board');
   // open it if it is folded (it may still be open from the wide window it was shown in)
-  if ((await page.getByTestId('learn-tree').getAttribute('open')) === null) await page.getByTestId('learn-tree').locator('summary').click();
+  if ((await page.getByTestId('learn-tree').getAttribute('data-open')) !== 'true') await page.getByTestId('learn-tree-toggle').click();
   await expect(page.getByTestId('learn-tree-moves')).toBeVisible();
   const noSideways = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   await expect.poll(noSideways).toBe(true);

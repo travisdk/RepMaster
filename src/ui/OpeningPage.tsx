@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Key } from '../i18n';
-import { pathOf, recognizeAlong } from '../core/catalog';
+import { pathOf } from '../core/catalog';
 import { matchByMoves } from '../core/matching';
 import { otherColor } from '../core/colors';
 import { hasPuzzles } from '../data/puzzleStore';
@@ -17,7 +17,7 @@ import { ExternalLink, Page, ProgressBar, YouAreIn } from './components';
 import { useAsync } from './hooks';
 import { authorUrl } from '../core/lichess';
 import { GapsSection } from './Gaps';
-import { NotationTree } from './MoveTree';
+import { NotationTree, TreeFoldButtons } from './MoveTree';
 import { BoardBar, useFlip } from './color';
 import { CoverageSection } from './extendUi';
 import { OpeningConflicts } from './CleanUp';
@@ -61,7 +61,6 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const sel = selected !== undefined && tree.nodes[selected] ? selected : defaultSelection(tree);
   const shownIds = pathTo(tree, sel);
   const fens = fensAlong(tree, shownIds);
-  const opening = recognizeAlong(catalog, fens);
   const lastNode = shownIds.at(-1);
   const catalogOpening = (row.catalogOpeningId ? catalog.byId.get(row.catalogOpeningId) : undefined) ?? matchByMoves(catalog, tree);
   const family = catalogOpening ? pathOf(catalogOpening)[0] : undefined;
@@ -100,12 +99,11 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
     bump();
   }
 
-  /** Selects a move: the board shows it, and the branches on the way to it open. */
+  /** Selects a move: the board shows it. The way to it is open in the tree; the branches the reader opened stay open. */
   const select = (nodeId: number) => {
     setSelected(nodeId);
     setConfirmDelete(false);
     setMasters(false);
-    setOpen((prev) => new Set([...prev, ...pathTo(tree, nodeId)]));
   };
 
   function toggle(nodeId: number) {
@@ -137,7 +135,7 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
         <div className="col-board">
           <BoardBar color={row.color} onChangeSide={row.sourceKind === 'built' ? undefined : () => { setSwitching(true); setDuplicate(false); document.querySelector('[data-testid="colour-section"]')?.scrollIntoView?.({ block: 'center' }); }} flip={flip.button} />
           <Board fen={fens.at(-1)!} orientation={flip.orientation} animate={false} testId="opening-board" lastMove={lastNode ? [tree.nodes[lastNode]!.uci.slice(0, 2), tree.nodes[lastNode]!.uci.slice(2, 4)] : undefined} />
-          <YouAreIn opening={opening} />
+          <YouAreIn fens={fens} />
         </div>
         <div className="col-side">
           <div className="phase-row" data-testid="phases">
@@ -171,7 +169,10 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
           </div>
 
           <section aria-labelledby="tree-h" className="tree-section" data-testid="opening-tree">
-            <h3 id="tree-h">{t('treeTitle')}</h3>
+            <div className="tree-head">
+              <h3 id="tree-h">{t('treeTitle')}</h3>
+              <TreeFoldButtons tree={tree} onChange={setOpen} />
+            </div>
             <p className="muted small">{t('treeHint')}</p>
             {lines.length === 0 && tops.length > 0 && <p className="muted">{t('allParked')}</p>}
             <NotationTree

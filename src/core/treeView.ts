@@ -71,3 +71,48 @@ export function linesPassing(lines: readonly Line[], id: number): Line[] {
 export function nodesOf(lines: readonly Line[]): Set<number> {
   return new Set(lines.flatMap((l) => l.nodes));
 }
+
+// ---------------------------------------------------------------- focus view: what is folded
+
+/** The first move of every branch beside a continuation: the moves a branch can be folded at. */
+export function variationIds(tree: OpeningTree): number[] {
+  const out: number[] = [];
+  for (const n of tree.nodes) n.children.slice(1).forEach((c) => out.push(c));
+  return out;
+}
+
+/** How many lines (ends of the tree) lie through a move; a move with nothing after it is one line. */
+export function linesBelow(tree: OpeningTree, id: number): number {
+  const kids = tree.nodes[id]!.children;
+  return kids.length === 0 ? 1 : kids.reduce((sum, c) => sum + linesBelow(tree, c), 0);
+}
+
+/**
+ * The status of a whole branch, for the mark on a folded branch. Set aside when everything the user plays in it is set
+ * aside; otherwise the one that needs most attention (stuck, then in progress); new or known only when all of it is.
+ * Undefined when the user plays no move in it.
+ */
+export function branchMark(tree: OpeningTree, id: number, mark: (id: number) => MoveMark | undefined): MoveMark | undefined {
+  const found: MoveMark[] = [];
+  const walk = (nid: number) => {
+    const m = mark(nid);
+    if (m) found.push(m);
+    for (const c of tree.nodes[nid]!.children) walk(c);
+  };
+  walk(id);
+  if (found.length === 0) return undefined;
+  if (found.every((m) => m === 'parked')) return 'parked';
+  const active = found.filter((m) => m !== 'parked');
+  if (active.includes('stuck')) return 'stuck';
+  if (active.includes('learning')) return 'learning';
+  const hasNew = active.includes('new');
+  const hasKnown = active.includes('known');
+  if (hasNew && hasKnown) return 'learning';
+  return hasNew ? 'new' : 'known';
+}
+
+/**
+ * Is the branch that starts at `id` shown open? The way to the current move is always open, and so is a branch the
+ * reader has opened. Everything else is folded.
+ */
+export const branchIsOpen = (id: number, way: ReadonlySet<number>, opened: ReadonlySet<number>) => way.has(id) || opened.has(id);

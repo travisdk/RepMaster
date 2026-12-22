@@ -9,10 +9,10 @@ import { meetsOpening } from '../core/colors';
 import { arrowVisible, attempt, autoStep, back, isLearned, learnTiming, nextRound, pending, show, startLine } from '../core/learnFlow';
 import type { FlowMove } from '../core/learnFlow';
 import { matchByMoves } from '../core/matching';
-import { buildLines, fensAlong, pathTo } from '../core/tree';
+import { buildLines, fensAlong } from '../core/tree';
 import { moveMark } from '../core/treeView';
 import type { DrillCard } from '../core/drill';
-import { NotationTree } from './MoveTree';
+import { NotationTree, TreeFoldButtons } from './MoveTree';
 import { isGentle, judgeMove } from '../core/moveJudge';
 import type { MoveVerdict } from '../core/moveJudge';
 import { trainableNodeIds } from '../core/repertoireChoice';
@@ -28,7 +28,7 @@ import { PositionActions } from './PositionActions';
 import { EvalBar } from './EvalBar';
 import { ExtensionBox, useSuggestion } from './extendUi';
 import { SOURCE_KEY } from './sourceText';
-import { useAsync, useKeys } from './hooks';
+import { useAsync, useKeys, useMedia } from './hooks';
 import { sounds, setSoundEnabled } from './sound';
 import { introForLine, whyForMove } from '../core/explain';
 import { loadWikiIndex } from '../data/wikibooks';
@@ -45,6 +45,9 @@ interface LearnData {
   learned: Set<number>;
   cards: Map<number, DrillCard>;
 }
+
+/** The height of the move list in Learn on a wide window: about three rows, and a scroll when there are more. */
+const WIDE_LIST_PX = 112;
 
 export function LearnPage({ id, focusNode }: { id: number; focusNode?: number }) {
   const { repos, go, bump } = useApp();
@@ -83,6 +86,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   const { row, tree } = data;
   const colRef = useRef<HTMLDivElement>(null);
   const boardH = useBoardHeight(colRef);
+  const wide = useMedia('(min-width: 901px)');
   // lines that hang below a move set aside are not learned
   const lines = useMemo(() => buildLines(tree, trainableNodeIds(tree)), [tree]);
   const { autoMs, roundMs } = timing();
@@ -268,8 +272,6 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   };
   // the move the tree marks: the one the lesson has just played (none before the first move)
   const treeSel = flow.step > 0 ? nodes[flow.step - 1] ?? 0 : 0;
-  // the branches on the way to the move marked are open, so it is in view
-  useEffect(() => setTreeOpen((prev) => new Set([...prev, ...pathTo(tree, treeSel)])), [tree, treeSel]);
   // the whole-tree panel is open on a wide window, folded on a narrow one; the reader can open it either way
   const [treePanel, setTreePanel] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
   // a move of the tree clicked: its line is opened, the same way "Next line" opens one
@@ -350,7 +352,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
           <PositionActions fen={fen} startFen={tree.startFen} ucis={nodes.slice(0, flow.step).map((i) => tree.nodes[i]!.uci)} />
           <ProgressBar value={lineNo / lines.length} label={t('progress')} />
         </div>
-        <div className="col-side">
+        <div className="col-side" data-done={done}>
           {meetNote && (
             <p className="extend-box" role="status" data-testid="meet-note">
               {t('meetNote', { side: t(row.color === 'white' ? 'whiteLc' : 'blackLc') })}
@@ -401,7 +403,8 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
           <MoveList
             testId="learn-moves"
             label={t('moves')}
-            height={boardH}
+            // on a wide window the tree beside it shows the same moves, so the list is a few rows with a scroll of its own
+            height={wide && boardH !== undefined ? Math.min(boardH, WIDE_LIST_PX) : boardH}
             rows={pairMoves(
               sanList.map(({ i, n }) => (
                 <span
@@ -418,26 +421,33 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
           />
 
           {/* the whole repertoire, the move being played marked; a click opens the line through that move */}
-          <details className="learn-tree" data-testid="learn-tree" open={treePanel} onToggle={(e) => setTreePanel(e.currentTarget.open)}>
-            <summary>{t('learnTreeHeading')}</summary>
-            <NotationTree
-              tree={tree}
-              selected={treeSel}
-              onSelect={pickFromTree}
-              open={treeOpen}
-              onToggle={(nid) =>
-                setTreeOpen((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(nid)) next.delete(nid);
-                  else next.add(nid);
-                  return next;
-                })
-              }
-              mark={(nid) => moveMark(tree, nid, cards)}
-              label={t('learnTreeHeading')}
-              testId="learn-tree-moves"
-            />
-          </details>
+          <section className="learn-tree" data-testid="learn-tree" data-open={treePanel}>
+            <div className="learn-tree-head">
+              <button type="button" className="learn-tree-toggle" aria-expanded={treePanel} onClick={() => setTreePanel((v) => !v)} data-testid="learn-tree-toggle">
+                <span aria-hidden>{treePanel ? '▾' : '▸'}</span> {t('learnTreeHeading')}
+              </button>
+              {treePanel && <TreeFoldButtons tree={tree} onChange={setTreeOpen} />}
+            </div>
+            {treePanel && (
+              <NotationTree
+                tree={tree}
+                selected={treeSel}
+                onSelect={pickFromTree}
+                open={treeOpen}
+                onToggle={(nid) =>
+                  setTreeOpen((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(nid)) next.delete(nid);
+                    else next.add(nid);
+                    return next;
+                  })
+                }
+                mark={(nid) => moveMark(tree, nid, cards)}
+                label={t('learnTreeHeading')}
+                testId="learn-tree-moves"
+              />
+            )}
+          </section>
 
           {done && (
             <div className="line-done" data-testid="line-done">

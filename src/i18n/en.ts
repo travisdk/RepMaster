@@ -126,7 +126,9 @@ export const en = {
   explorerNeedsLogin: "Sign in with Lichess to see what is usually played here. It's free.",
   findMore: 'Find more on Lichess',
   youAreIn: 'You are in',
-  outOfBook: 'Beyond the known openings',
+  startingPosition: 'Starting position',
+  notNamedOpening: 'Not a named opening',
+  outOfBookSuffix: 'out of book',
 
   // add
   addTitle: 'Import an opening',
@@ -793,6 +795,8 @@ export const en = {
   treeNew: 'new',
   treeParked: 'set aside',
   treeUnderParked: 'below a set-aside branch',
+  treeCollapseAll: 'Collapse all',
+  treeExpandAll: 'Expand all',
   treeExpand: 'Show the moves below',
   treeCollapse: 'Hide the moves below',
   treePark: 'Set aside',

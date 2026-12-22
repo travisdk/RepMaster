@@ -553,7 +553,7 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
             testId="play-board"
           />
           {setup.clock && left && <Clock ms={left[me]} active={!over && turn === me} who="me" />}
-          {opening && <YouAreIn opening={opening} />}
+          <YouAreIn fens={fens} />
           {departed && (
             <p className="muted small" data-testid="left-repertoire">
               {t('leftRepertoire')}
