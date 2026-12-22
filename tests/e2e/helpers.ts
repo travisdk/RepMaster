@@ -1,6 +1,6 @@
 import { MASTERS_E4_JSON, MASTER_GAME_PGN } from '../fixtures/masters';
 import { expect } from '@playwright/test';
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { CARO_STUDY_PGN } from '../fixtures/pgn';
 
 export const TEST_CONFIG = { startDelayMs: 100, indexerDelayMs: 0, rateLimitWaitMs: 300, explorerDelayMs: 0, learnAutoMs: 20, learnRoundMs: 60, fakeLogin: true };
@@ -109,12 +109,49 @@ const FILES = 'abcdefgh';
 /** Click-click a move on the board (chessground supports click to select, click to move). */
 export async function playMove(page: Page, testId: string, from: string, to: string, orientation: 'white' | 'black' = 'white') {
   // A point on the board is given relative to the board, and Playwright finds the board at the moment of each click: it waits
-  // until the board has stopped moving, brings it into view and sees that nothing lies over the point. A position read from the page
-  // beforehand would be wrong if the page was still settling (text coming in, a window that has just changed size).
+  // until the board has stopped moving and sees that nothing lies over the point. A position read from the page beforehand would
+  // be wrong if the page was still settling (text coming in, a window that has just changed size).
   const board = page.getByTestId(testId);
   const size = (await board.boundingBox())!.width;
-  await board.click({ position: squareCentre(size, from, orientation) });
-  await board.click({ position: squareCentre(size, to, orientation) });
+  for (const square of [from, to]) {
+    const position = squareCentre(size, square, orientation);
+    await expectSquareReachable(board, testId, square, position);
+    await board.click({ position });
+  }
+}
+
+/**
+ * Stops at once, with a clear message, when the middle of a square is not on the board: something else lies over it (an action line
+ * at the bottom of the window, a panel), or it is outside the window. Without this a click would go to that other element and the
+ * test would only fail much later, waiting for a move that was never made. The board is first given a moment to stop moving.
+ */
+async function expectSquareReachable(board: Locator, testId: string, square: string, position: { x: number; y: number }) {
+  const covered = await board.evaluate(async (el, p) => {
+    const rect = () => {
+      const r = el.getBoundingClientRect();
+      return `${r.left},${r.top},${r.width},${r.height}`;
+    };
+    // the board has stopped moving when its box is the same in two frames running
+    for (let i = 0, last = ''; i < 60; i++) {
+      await new Promise((go) => requestAnimationFrame(go));
+      const now = rect();
+      if (now === last) break;
+      last = now;
+    }
+    const at = () => {
+      const r = el.getBoundingClientRect();
+      return document.elementFromPoint(r.left + p.x, r.top + p.y);
+    };
+    let hit = at();
+    if (!hit) {
+      el.scrollIntoView({ block: 'center', inline: 'nearest' }); // the square is outside the window: bring the board to the middle of it
+      hit = at();
+    }
+    if (hit && el.contains(hit)) return null;
+    if (!hit) return 'nothing: the square is outside the window';
+    return `<${hit.tagName.toLowerCase()} class="${hit.getAttribute('class') ?? ''}" data-testid="${hit.getAttribute('data-testid') ?? ''}">`;
+  }, position);
+  if (covered) throw new Error(`The square ${square} of "${testId}" cannot be clicked: it is covered by ${covered}.`);
 }
 
 /** The middle of a square, in pixels from the top left corner of a square board `size` pixels wide. */
@@ -225,6 +262,8 @@ export async function dragMove(page: Page, testId: string, from: string, to: str
   const size = (await board.boundingBox())!.width;
   const a = squareCentre(size, from, orientation);
   const b = squareCentre(size, to, orientation);
+  await expectSquareReachable(board, testId, from, a);
+  await expectSquareReachable(board, testId, to, b);
   await board.hover({ position: a });
   await page.mouse.down();
   await board.hover({ position: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } });

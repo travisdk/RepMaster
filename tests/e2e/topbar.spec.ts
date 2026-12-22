@@ -90,16 +90,32 @@ test('the top bar is exactly as high on every screen, with or without the Back b
   expect([...heights], 'one height only').toHaveLength(1);
 });
 
-/** The controls of the top bar that are on screen, with their boxes: the logo, the items, "More", Back and the gear. */
+/**
+ * The controls of the top bar that are on screen, with their boxes: the logo, the items, "More", Back and the gear. All of them are
+ * measured in one call in the page, once the bar has been drawn (the menu has made its choice, and the fonts are in) and its boxes are
+ * the same in two frames running, so that no box can be taken from one drawing and another from the next.
+ */
 async function barControls(page: Page) {
-  const out: { name: string; x: number; y: number; width: number; height: number }[] = [];
-  const els = page.locator('header.topbar .brand, header.topbar nav > .nav-item, header.topbar nav .more > button, header.topbar [data-testid="back"], header.topbar [data-testid="nav-settings"]');
-  for (const el of await els.all()) {
-    const b = await el.boundingBox();
-    if (!b || b.width === 0 || b.height === 0) continue;
-    out.push({ name: (await el.getAttribute('data-testid')) ?? (await el.getAttribute('class')) ?? 'control', ...b });
-  }
-  return out;
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.locator('header.topbar nav')).toHaveAttribute('data-fit', 'ready');
+  return page.evaluate(async () => {
+    const selector = 'header.topbar .brand, header.topbar nav > .nav-item, header.topbar nav .more > button, header.topbar [data-testid="back"], header.topbar [data-testid="nav-settings"]';
+    const measure = () =>
+      Array.from(document.querySelectorAll<HTMLElement>(selector))
+        .map((el) => {
+          const b = el.getBoundingClientRect();
+          return { name: el.dataset.testid ?? el.className, x: b.x, y: b.y, width: b.width, height: b.height };
+        })
+        .filter((c) => c.width > 0 && c.height > 0);
+    let boxes = measure();
+    for (let i = 0; i < 60; i++) {
+      await new Promise((go) => requestAnimationFrame(go));
+      const next = measure();
+      if (JSON.stringify(next) === JSON.stringify(boxes)) break;
+      boxes = next;
+    }
+    return boxes;
+  });
 }
 
 for (const width of [320, 390, 768, 1280]) {

@@ -690,3 +690,13 @@ label[for] + :is(input, textarea, select) { display: block; width: 100%; box-siz
 @media (max-width: 480px) {
   .topbar .brand .brand-name { display: none; }
 }
+
+/* Narrow windows: a compact page head, so that the board lies above the action line at the bottom of the window and is never
+   covered by it, also in a wide font (a long title in a wide font took six lines and pushed the board's last row under the line).
+   Keyboard hints are left out here: a window this narrow is used by touch. */
+@media (max-width: 480px) {
+  h1 { font-size: 1.3rem; }
+  .page-head { gap: 0.6rem; }
+  .page-actions kbd, .board-bar kbd { display: none; }
+  .board-bar .color-badge, .board-bar .btn { white-space: nowrap; }
+}

@@ -67,7 +67,7 @@ export function TopNav() {
   const moreActive = overflow.some((n) => n === route.name);
 
   return (
-    <nav ref={navRef} className={fit ? '' : 'measuring'}>
+    <nav ref={navRef} className={fit ? '' : 'measuring'} data-fit={fit ? 'ready' : 'measuring'} data-overflow={overflow.length}>
       {visible.map((n) => item(n))}
       {overflow.length > 0 && (
         <div className="more">

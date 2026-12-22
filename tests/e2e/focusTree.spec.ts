@@ -303,6 +303,16 @@ test('Learn at 390 x 844: the tree is in view and not under the action line, wit
   await importAs(page, LONG, 'white');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => noSideways(page)).toBe(true);
+  // the whole board lies above the action line at the bottom of the window, also in a wide font; nothing has to be scrolled
+  // before a square can be clicked
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const board = document.querySelector('[data-testid="learn-board"]')!.getBoundingClientRect();
+        return board.bottom <= document.querySelector('.action-line')!.getBoundingClientRect().top && window.scrollY === 0;
+      }),
+    )
+    .toBe(true);
   for (let i = 0; i < 8; i++) await playExpected(page, 'white');
   await expect(page.getByTestId('learn-prompt')).toHaveAttribute('data-phase', 'waiting');
   const panel = page.getByTestId('learn-tree');
