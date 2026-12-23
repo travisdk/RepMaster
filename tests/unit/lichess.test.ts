@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCuratedAuthors } from '../../src/core/authors';
-import { LichessApi, LichessError, barScale, outcomeShares, parseExplorer, parseStudyList, parseStudyUrl, studySearchUrl } from '../../src/core/lichess';
+import { LichessApi, LichessError, outcomeShares, parseExplorer, parseStudyList, parseStudyUrl, studySearchUrl } from '../../src/core/lichess';
 import { MockHttp, res } from './mocks';
 
 describe('Lichess URL parsing', () => {
@@ -89,12 +89,5 @@ describe('explorer bars', () => {
       expect(x + y + z).toBe(100);
     }
     expect(outcomeShares({ white: 0, draws: 0, black: 0 })).toEqual([0, 0, 0]);
-  });
-  it('makes the most played move fill the row and others proportionally shorter', () => {
-    expect(barScale(500, 500)).toBe(100);
-    expect(barScale(250, 500)).toBe(50);
-    expect(barScale(1, 1000)).toBe(6); // still visible
-    expect(barScale(0, 500)).toBe(0);
-    expect(barScale(5, 0)).toBe(0);
   });
 });

@@ -35,11 +35,12 @@ import { Board } from './Board';
 import { copyText } from './clipboard';
 import { BoardBar, useFlip } from './color';
 import { Page, YouAreIn } from './components';
-import { useAsync } from './hooks';
+import { useAsync, useThreeColumns } from './hooks';
 import { MoveList, useBoardHeight } from './MoveList';
 import { OpeningCheckPanel } from './OpeningCheckPanel';
 import type { Route } from './routes';
 import { sounds } from './sound';
+import { tipOff } from './tip';
 
 type PlayRoute = Extract<Route, { name: 'play' }>;
 
@@ -208,7 +209,7 @@ function SetupScreen({ route, prefs, onPrefs, onStart }: { route: PlayRoute; pre
             {(['white', 'black', 'random'] as const).map((c) => {
               const on = (forcedColor ?? prefs.color) === c;
               return (
-                <button key={c} role="radio" aria-checked={on} className={on ? 'on' : ''} disabled={forcedColor !== undefined} onClick={() => set({ color: c })} data-testid={`play-color-${c}`}>
+                <button key={c} role="radio" aria-checked={on} className={on ? 'on' : ''} onClick={() => set({ color: c })} data-testid={`play-color-${c}`} {...tipOff(forcedColor !== undefined, t('tipColourFixed'))}>
                   {c !== 'random' && <span className={`dot ${c}`} aria-hidden />} {t(c === 'random' ? 'colorRandom' : c)}
                 </button>
               );
@@ -326,6 +327,7 @@ function SetupScreen({ route, prefs, onPrefs, onStart }: { route: PlayRoute; pre
 function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; onAgain: (s: Setup) => void }) {
   const { t, go, repos, engine, catalog, makeExplorer, authState, bump, settings, version } = useApp();
   const me = setup.userColor;
+  const three = useThreeColumns();
   const colRef = useRef<HTMLDivElement>(null);
   const boardH = useBoardHeight(colRef);
   const [game, setGame] = useState<GameState>(() => {
@@ -536,9 +538,26 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
   const won = game.end?.winner === me;
   const checkNow = !!last && /[+#]/.test(last.san);
 
+  const moveList = (
+    <MoveList
+      testId="game-moves"
+      label={t('moves')}
+      height={boardH}
+      rows={pairMoves(
+        game.moves.map((m, i) => (
+          <span key={i} className={`mv plain ${i === game.moves.length - 1 ? 'on' : ''}`} data-current={i === game.moves.length - 1 ? 'true' : undefined}>
+            <SanText san={m.san} notation={settings.moveNotation} />
+          </span>
+        )),
+        game.startFen,
+      )}
+      empty={<span className="muted">{t('noMovesYet')}</span>}
+    />
+  );
+
   return (
     <Page title={t('playGameTitle', { n: setup.level })} subtitle={setup.openingName ? t('playOpeningSub', { name: setup.openingName }) : undefined}>
-      <div className="two-col play">
+      <div className={`two-col play${three ? ' three' : ''}`}>
         <div className="col-board" ref={colRef}>
           <BoardBar color={me} flip={flip.button} />
           {setup.clock && left && <Clock ms={left[me === 'white' ? 'black' : 'white']} active={!over && turn !== me} who="opponent" />}
@@ -579,9 +598,9 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
             </p>
           )}
           {!over && (
-            <div className="row-actions play-buttons">
+            <div className="row-actions play-buttons" data-testid="play-actions">
               {setup.takebacks && (
-                <button className="btn ghost" onClick={undo} disabled={!canUndo} data-testid="play-undo">
+                <button className="btn ghost" onClick={undo} data-testid="play-undo" {...tipOff(!canUndo, t('tipNoUndo'), t('tipUndo'))}>
                   {t('undoMove')}
                 </button>
               )}
@@ -589,10 +608,10 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
               <button className="btn ghost" onClick={onNew} data-testid="play-new">
                 {t('newGame')}
               </button>
-              <button className="btn ghost" onClick={() => void giveHint()} disabled={!myTurn} data-testid="play-hint">
+              <button className="btn ghost" onClick={() => void giveHint()} data-testid="play-hint" {...tipOff(!myTurn, t('tipShowTurn'), t('tipPlayHint'))}>
                 {t('hint')}
               </button>
-              <button className="btn ghost" onClick={() => void offerDraw()} disabled={!myTurn} data-testid="play-draw">
+              <button className="btn ghost" onClick={() => void offerDraw()} data-testid="play-draw" {...tipOff(!myTurn, t('tipShowTurn'))}>
                 {t('offerDraw')}
               </button>
               {!confirmResign ? (
@@ -612,20 +631,7 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
               )}
             </div>
           )}
-          <MoveList
-            testId="game-moves"
-            label={t('moves')}
-            height={boardH}
-            rows={pairMoves(
-              game.moves.map((m, i) => (
-                <span key={i} className={`mv plain ${i === game.moves.length - 1 ? 'on' : ''}`} data-current={i === game.moves.length - 1 ? 'true' : undefined}>
-                  <SanText san={m.san} notation={settings.moveNotation} by={m.by} />
-                </span>
-              )),
-              game.startFen,
-            )}
-            empty={<span className="muted">{t('noMovesYet')}</span>}
-          />
+          {!three && moveList}
 
           {game.end && (
             <section className="result-panel" data-testid="result-panel" data-result={game.end.result} data-reason={game.end.reason} aria-labelledby="res-h">
@@ -658,6 +664,7 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
             </section>
           )}
         </div>
+        {three && <div className="col-extra">{moveList}</div>}
       </div>
     </Page>
   );

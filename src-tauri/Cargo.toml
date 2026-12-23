@@ -28,3 +28,9 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
+
+# Android: the sign-in's way back to the app, and the system's own file dialogs for backups and PGN export
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"

@@ -8,6 +8,8 @@ import type { OpeningTree } from '../core/types';
 import { branchIsOpen, branchMark, linesBelow, nextSelection, variationIds } from '../core/treeView';
 import { pathTo } from '../core/tree';
 import type { MoveMark, TreeKey } from '../core/treeView';
+import { Move, Moves } from './SanText';
+import { tip, tipOff } from './tip';
 
 /** What the tree draws of a move: the builder's tree and the stored opening both have these. */
 export interface TreeMove {
@@ -152,9 +154,8 @@ function TreeItem<N extends TreeMove>({ tree, cid, ctx, depth, first }: { tree: 
             className="tree-fold"
             onClick={() => props.fold!.onToggle(c.id)}
             aria-label={open ? t('treeCollapse') : t('treeExpand')}
-            title={open ? t('treeCollapse') : t('treeExpand')}
             data-testid="tree-fold"
-          >
+            {...tip(open ? t('treeCollapse') : t('treeExpand'))}>
             {open ? '▾' : '▸'}
           </button>
         )}
@@ -166,10 +167,10 @@ function TreeItem<N extends TreeMove>({ tree, cid, ctx, depth, first }: { tree: 
             onClick={() => props.onSelect!(c.id)}
             data-testid="tree-select"
           >
-            {moveLabel(c)}
+            <Moves text={moveLabel(c)} />
           </button>
         ) : (
-          <span className={`tree-move ${c.isUserMove ? 'mine' : ''}`}>{moveLabel(c)}</span>
+          <span className={`tree-move ${c.isUserMove ? 'mine' : ''}`}><Moves text={moveLabel(c)} /></span>
         )}
         {who && <span className={`pill tree-who ${c.isUserMove ? 'mine' : ''}`}>{who}</span>}
         {status && (
@@ -203,6 +204,13 @@ export interface NotationTreeProps {
   /** Name of the tree for screen readers. */
   label: string;
   testId?: string;
+  /**
+   * A menu for a move. With it the selected move has a "⋯" button, a right click on any move selects it and asks for
+   * the menu, and so do Shift+F10 and the menu key.
+   */
+  menu?: { label: string; openFor: number | undefined; onOpen: (id: number) => void };
+  /** Delete or Backspace on the selected move. */
+  onDelete?: (id: number) => void;
 }
 
 interface NtCtx {
@@ -242,6 +250,15 @@ export function NotationTree(props: NotationTreeProps) {
     props.onSelect(id);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const menuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+    const deleteKey = e.key === 'Delete' || e.key === 'Backspace';
+    if (selected !== 0 && ((menuKey && props.menu) || (deleteKey && props.onDelete))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (menuKey) props.menu!.onOpen(selected);
+      else props.onDelete!(selected);
+      return;
+    }
     if (!KEYS.includes(e.key)) return;
     const next = nextSelection(tree, selected, e.key as TreeKey);
     if (next === undefined) return;
@@ -291,10 +308,9 @@ function Variation({ ctx, id }: { ctx: NtCtx; id: number }) {
         tabIndex={-1}
         className="nt-fold"
         onClick={() => ctx.props.onToggle(id)}
-        disabled={onWay} // the way to the selected move stays open
+        {...tipOff(onWay, t('tipOnWay'), label)} // the way to the selected move stays open
         aria-expanded={open}
         aria-label={label}
-        title={label}
         data-testid="nt-fold"
       >
         {open ? '−' : '+'}
@@ -335,7 +351,7 @@ function Token({ ctx, id, numbered = false, plain = false }: { ctx: NtCtx; id: n
   const mark = props.mark(id);
   const selected = props.selected === id;
   const number = n.ply % 2 === 1 ? `${(n.ply + 1) / 2}.` : `${n.ply / 2}…`;
-  return (
+  const button = (
     <button
       type="button"
       role="treeitem"
@@ -349,11 +365,41 @@ function Token({ ctx, id, numbered = false, plain = false }: { ctx: NtCtx; id: n
       data-user={n.isUserMove}
       data-selected={selected || undefined}
       onClick={() => select(id, 'click')}
+      onContextMenu={
+        props.menu &&
+        ((e) => {
+          e.preventDefault();
+          select(id, 'click');
+          props.menu!.onOpen(id);
+        })
+      }
     >
       {numbered && <span className="nt-num">{number}</span>}
-      <span className="nt-san">{n.san}</span>
+      <span className="nt-san">
+        <Move san={n.san} />
+      </span>
       {mark && !plain && <span className={`nt-dot s-${mark}`} aria-hidden />}
       {mark && !plain && <span className="sr-only"> {t(MARK_KEY[mark])}</span>}
     </button>
+  );
+  if (!props.menu) return button;
+  // every move has the wrapper, selected or not: a move that is selected stays the same element and keeps the focus
+  return (
+    <span className="nt-with-menu">
+      {button}
+      {selected && <button
+        type="button"
+        tabIndex={-1}
+        className="nt-menu"
+        aria-haspopup="menu"
+        aria-expanded={props.menu.openFor === id}
+        aria-label={props.menu.label}
+        onClick={() => props.menu!.onOpen(id)}
+        data-menu-trigger
+        data-testid="nt-menu"
+        {...tip(props.menu.label)}>
+        ⋯
+      </button>}
+    </span>
   );
 }

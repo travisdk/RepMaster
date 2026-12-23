@@ -10,7 +10,7 @@ import { Page, ProgressBar, YouAreIn } from './components';
 import { isLowCoverage } from './extendUi';
 import { BoardBar, useFlip } from './color';
 import { PositionActions } from './PositionActions';
-import { useAsync, useKeys } from './hooks';
+import { useAsync, useKeys, useThreeColumns } from './hooks';
 import { DueTactics } from './Tactics';
 import { tacticsQuota } from '../core/puzzle';
 import type { PuzzleCardRow } from '../data/repositories';
@@ -20,6 +20,9 @@ import { FoldText } from './FoldText';
 import type { WhyMove } from './Why';
 import { isGentle, judgeMove } from '../core/moveJudge';
 import { blendPlan, seededRandom } from '../core/blend';
+import { Move, Moves, withMoves } from './SanText';
+import type { ReactNode } from 'react';
+import { tip, tipOff } from './tip';
 
 const AUTO_MOVE_MS = 260;
 
@@ -78,7 +81,7 @@ function NothingToDo({ onHome, onPractise }: { onHome: () => void; onPractise?: 
       <div className="panel narrow">
         <p className="lead">{t('nothingDue')}</p>
         {onPractise && (
-          <button className="btn huge" onClick={onPractise} data-testid="practise-anyway">
+          <button className="btn huge" onClick={onPractise} data-testid="practise-anyway" {...tip(t('tipPractise'))}>
             {t('practiseAnyway')}
           </button>
         )}
@@ -102,7 +105,7 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
   const [played, setPlayed] = useState<string[]>([]);
   const [nonce, setNonce] = useState(0);
   const [arrow, setArrow] = useState<{ orig: string; dest: string } | undefined>();
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'bad' | 'info'; text: string } | undefined>();
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'bad' | 'info'; text: ReactNode } | undefined>();
   /** True while the engine judges a move that is neither the chosen one nor set aside. */
   const judging = useRef(false);
   /** The move the app expects in the question asked (for tests and screen readers). */
@@ -112,6 +115,7 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
   const [commentRound, setCommentRound] = useState(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>(openings.get(session.plan.items[0]!.openingId)!.color);
   const flip = useFlip(orientation);
+  const three = useThreeColumns();
   const [openingName, setOpeningName] = useState('');
   const [summary, setSummary] = useState<SessionSummary | undefined>();
   /** The move the user got wrong in the current question, for "Why is my move bad?". */
@@ -215,14 +219,15 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
         // not the chosen move, but no miss: the same question again, with the chosen move named
         setNonce((n) => n + 1);
         setFen(s.node.fenBefore);
-        setFeedback({ kind: 'info', text: t('gentleChoice', { move: out.expected }) });
+        setFeedback({ kind: 'info', text: withMoves(t, 'gentleChoice', { move: <Move san={out.expected} /> }) });
       } else {
         sounds.wrong();
         setNonce((n) => n + 1);
         setFen(s.node.fenBefore);
         const sq = sanToSquares(s.node.fenBefore, out.expected);
         if (sq) setArrow(sq);
-        setFeedback({ kind: 'bad', text: out.released ? t('relearnReleased', { move: out.expected }) : t('notQuite', { move: out.expected }) });
+        const expectedMove = { move: <Move san={out.expected} /> };
+        setFeedback({ kind: 'bad', text: withMoves(t, out.released ? 'relearnReleased' : 'notQuite', expectedMove) });
         setPhase('revealed');
         setWrong((w) => w ?? { mine: { san: played.san, uci: played.uci, fen: played.fen }, nodeId: s.node.id, openingId: s.openingId, fenBefore: s.node.fenBefore, repertoire: { san: s.node.san, uci: s.node.uci } });
       }
@@ -275,6 +280,23 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
     return <Summary summary={summary} openings={openings} onHome={quit} tactics={loaded.tactics.length} onTactics={onTactics} />;
   }
 
+  const context = (
+    <>
+      {session.contextText && (
+        <p className="muted small drill-context" data-testid="drill-context">
+          {withMoves(t, 'drillContext', { moves: <Moves text={session.contextText} /> })}
+        </p>
+      )}
+      {played.length > 0 && (
+        <p className="drill-played muted small" data-testid="drill-played">
+          <span>{t('drillPlayedHeading')}: </span>
+          <Moves text={played.join(' ')} />
+        </p>
+      )}
+      {phase !== 'ask' && phase !== 'auto' && <PositionActions fen={fen} />}
+    </>
+  );
+
   return (
     <Page
       title={openingName}
@@ -289,25 +311,14 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
         </button>
       }
     >
-      <div className="two-col drill">
+      <div className={`two-col drill${three ? ' three' : ''}`}>
         <div className="col-board">
           <BoardBar color={orientation} flip={flip.button} />
           <div className={`board-frame ${feedback?.kind ?? ''}`}>
             <Board fen={fen} orientation={flip.orientation} lastMove={lastMove} arrow={arrow} interactive={interactive} nonce={nonce} testId="drill-board" />
           </div>
           <YouAreIn fens={path} />
-          {session.contextText && (
-            <p className="muted small drill-context" data-testid="drill-context">
-              {t('drillContext', { moves: session.contextText })}
-            </p>
-          )}
-          {played.length > 0 && (
-            <p className="drill-played muted small" data-testid="drill-played">
-              <span>{t('drillPlayedHeading')}: </span>
-              {played.join(' ')}
-            </p>
-          )}
-          {phase !== 'ask' && phase !== 'auto' && <PositionActions fen={fen} />}
+          {!three && context}
           <ProgressBar value={progress.total ? progress.done / progress.total : 0} label={t('progress')} />
         </div>
         <div className="col-side">
@@ -362,20 +373,21 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
           {/* the action line stays at the bottom of the window, as in Learn */}
           <div className="action-line" role="group" aria-label={t('drillActions')} data-testid="drill-actions">
             <div className="shortcuts">
-              <button className="btn" onClick={hint} disabled={phase !== 'ask'} data-testid="hint">
+              <button className="btn" onClick={hint} data-testid="hint" {...tipOff(phase !== 'ask', t('tipHintLater'), `${t('tipHint')} (H)`)}>
                 {t('hint')} <kbd>H</kbd>
               </button>
-              <button className="btn" onClick={showMe} disabled={phase !== 'revealed' || explaining} data-testid="show-me">
+              <button className="btn" onClick={showMe} data-testid="show-me" {...tipOff(phase !== 'revealed' || explaining, t('tipShowLater'), `${t('tipShowMove')} (Enter)`)}>
                 {t('showMe')} <kbd>Enter</kbd>
               </button>
               {phase === 'revealed' && wrong && !explaining && (
-                <button className="btn" onClick={() => setExplaining(true)} data-testid="why-btn">
+                <button className="btn" onClick={() => setExplaining(true)} data-testid="why-btn" {...tip(t('tipWhy'))}>
                   {t('whyButton')}
                 </button>
               )}
           </div>
           </div>
         </div>
+        {three && <div className="col-extra">{context}</div>}
       </div>
     </Page>
   );
@@ -412,7 +424,10 @@ function Summary({ summary, openings, onHome, tactics, onTactics }: { summary: S
                 return (
                   <li key={`${f.openingId}-${f.nodeId}`}>
                     <span>
-                      {o.name}: <strong>{n.san}</strong>
+                      {o.name}:{' '}
+                      <strong>
+                        <Move san={n.san} />
+                      </strong>
                     </span>
                     <button className="link-button" onClick={() => go({ name: 'learn', id: f.openingId, focusNode: f.nodeId })}>
                       {t('reviewInLearn')}

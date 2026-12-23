@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useLayoutEffect } from 'react';
 import { pairMoves } from '../core/moveRows';
-import { SanText } from './SanText';
+import { SanText, Move } from './SanText';
 import { START_FEN } from '../core/chessutil';
 import { MoveList, useBoardHeight } from './MoveList';
 import { getGroup, isUnder, pathOf, suggestColor } from '../core/catalog';
 import { PROBLEM_TEXT } from './loginText';
-import { barScale, isAuthRequired, outcomeShares, studySearchUrl, authorUrl } from '../core/lichess';
+import { compactCount, showsShare } from '../core/outcomeBar';
+import { OFFLINE_RETRY_MS } from '../core/config';
+import { isAuthRequired, isOffline, outcomeShares, studySearchUrl, authorUrl } from '../core/lichess';
 import { isStillSearching } from '../core/priority';
 import type { ExplorerResult } from '../core/lichess';
 import { parseChapters } from '../core/pgn';
@@ -83,7 +85,7 @@ export function GroupPage({ path }: { path: string[] }) {
               // the line as written in the catalogue: "1. e4 e5 2. Nf3", numbers and results left out
               group.opening.pgn.split(/\s+/).filter((w) => w && !/^\d+\.+$/.test(w) && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(w)).map((san, i) => (
                 <span key={i} className="san">
-                  <SanText san={san} notation={settings.moveNotation} by={i % 2 === 0 ? 'white' : 'black'} />
+                  <SanText san={san} notation={settings.moveNotation} />
                 </span>
               )),
               START_FEN, // catalogue lines are written from the usual start position
@@ -282,16 +284,31 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
 
 export function ExplorerSection({ fen }: { fen: string }) {
   const { api, t, auth, authState } = useApp();
-  const { data } = useAsync<{ result?: ExplorerResult; needsLogin?: boolean }>(async () => {
+  // counts up while there is no connection, so that the moves are looked up again by themselves
+  const [attempt, setAttempt] = useState(0);
+  const { data } = useAsync<{ result?: ExplorerResult; needsLogin?: boolean; offline?: boolean }>(async () => {
     if (!authState.ready) return { result: undefined };
     try {
       return { result: await api.explorer(fen, 6) };
     } catch (e) {
-      return { needsLogin: isAuthRequired(e) };
+      return { needsLogin: isAuthRequired(e), offline: isOffline(e) };
     }
-  }, [fen, authState.ready, authState.rev]);
+  }, [fen, authState.ready, authState.rev, attempt]);
+  useEffect(() => {
+    if (!data?.offline) return;
+    const later = setTimeout(() => setAttempt((n) => n + 1), OFFLINE_RETRY_MS);
+    return () => clearTimeout(later);
+  }, [data]);
 
   if (!data) return null;
+  if (data.offline) {
+    return (
+      <section data-testid="explorer-offline">
+        <h2>{t('whatIsPlayed')}</h2>
+        <p className="muted">{t('explorerOffline')}</p>
+      </section>
+    );
+  }
   if (!data.result || data.result.moves.length === 0) {
     if (!data.needsLogin) return null; // hidden quietly when it can't be loaded
     const waiting = authState.phase === 'signing-in';
@@ -327,13 +344,7 @@ export function ExplorerSection({ fen }: { fen: string }) {
       <table className="explorer">
         <tbody>
           {result.moves.map((m) => (
-            <tr key={m.uci}>
-              <th scope="row">{m.san}</th>
-              <td className="share">{Math.round((m.total / Math.max(1, result.total)) * 100)}%</td>
-              <td className="bar-cell">
-                <OutcomeBar move={m} scale={barScale(m.total, result.moves[0] ? Math.max(...result.moves.map((x) => x.total)) : 0)} />
-              </td>
-            </tr>
+            <MoveRow key={m.uci} move={m} positionTotal={result.total} />
           ))}
         </tbody>
       </table>
@@ -342,22 +353,54 @@ export function ExplorerSection({ fen }: { fen: string }) {
   );
 }
 
-/** White wins / draws / black wins of one move, as a bar filled in proportion (like Lichess). */
-function OutcomeBar({ move, scale }: { move: ExplorerResult['moves'][number]; scale: number }) {
-  const { t } = useApp();
+/**
+ * One move: how often it is played (and in how many games), and how those games ended. The sentence with all of it is the
+ * row's tooltip and what a screen reader hears.
+ */
+function MoveRow({ move, positionTotal }: { move: ExplorerResult['moves'][number]; positionTotal: number }) {
+  const { t, settings } = useApp();
+  const played = Math.round((move.total / Math.max(1, positionTotal)) * 100);
   const [w, d, b] = outcomeShares(move);
-  const label = t('outcomeLabel', { w, d, b });
+  const sentence = t('outcomeSentence', { move: move.san, p: played, w, d, b });
   return (
-    <div className="outcome-bar" role="img" aria-label={label} title={label} data-testid="outcome-bar" style={{ width: `${scale}%` }}>
-      <span className="seg w" style={{ width: `${w}%` }}>
-        {w >= 14 ? `${w}%` : ''}
-      </span>
-      <span className="seg d" style={{ width: `${d}%` }}>
-        {d >= 14 ? `${d}%` : ''}
-      </span>
-      <span className="seg b" style={{ width: `${b}%` }}>
-        {b >= 14 ? `${b}%` : ''}
-      </span>
+    <tr title={`${sentence} ${t('outcomeGames', { n: move.total.toLocaleString(settings.language) })}`}>
+      <th scope="row">
+        <Move san={move.san} />
+      </th>
+      <td className="share">
+        {played}%<small className="games">{compactCount(move.total, settings.language)}</small>
+      </td>
+      <td className="bar-cell">
+        <OutcomeBar shares={[w, d, b]} />
+        <span className="sr-only">{sentence}</span>
+      </td>
+    </tr>
+  );
+}
+
+/**
+ * White wins / draws / black wins as one bar. Every bar has the full width of the row; a number stands in its segment only
+ * when the segment is wide enough for it.
+ */
+function OutcomeBar({ shares }: { shares: [number, number, number] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="outcome-bar" aria-hidden="true" data-testid="outcome-bar">
+      {(['w', 'd', 'b'] as const).map((side, i) => (
+        <span key={side} className={`seg ${side}`} style={{ width: `${shares[i]}%` }}>
+          {showsShare(shares[i]!, width) ? `${shares[i]}%` : ''}
+        </span>
+      ))}
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { pairMoves } from '../core/moveRows';
-import { SanText } from './SanText';
-import { moverOf } from '../core/figurines';
+import { SanText, Move, withMoves } from './SanText';
 import { MoveList, useBoardHeight } from './MoveList';
 import { suggestColor } from '../core/catalog';
 import { playBoardMove, sanToSquares } from '../core/chessutil';
@@ -28,7 +27,7 @@ import { PositionActions } from './PositionActions';
 import { EvalBar } from './EvalBar';
 import { ExtensionBox, useSuggestion } from './extendUi';
 import { SOURCE_KEY } from './sourceText';
-import { useAsync, useKeys, useMedia } from './hooks';
+import { useAsync, useKeys, useMedia, useThreeColumns } from './hooks';
 import { sounds, setSoundEnabled } from './sound';
 import { introForLine, whyForMove } from '../core/explain';
 import { loadWikiIndex } from '../data/wikibooks';
@@ -38,6 +37,7 @@ import { modelLineOf } from '../core/modelGames';
 import { ModelGamesPanel } from './ModelGames';
 import { OwnGamesButton } from './OwnGames';
 import { FoldText } from './FoldText';
+import { tip, tipOff } from './tip';
 
 interface LearnData {
   row: UserOpeningRow;
@@ -87,6 +87,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   const colRef = useRef<HTMLDivElement>(null);
   const boardH = useBoardHeight(colRef);
   const wide = useMedia('(min-width: 901px)');
+  const three = useThreeColumns();
   // lines that hang below a move set aside are not learned
   const lines = useMemo(() => buildLines(tree, trainableNodeIds(tree)), [tree]);
   const { autoMs, roundMs } = timing();
@@ -315,13 +316,44 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
       : msg === 'wrong'
         ? t('learnWrong')
         : msg === 'gentle' && pendingNode
-          ? t('gentleChoice', { move: pendingNode.san })
+          ? withMoves(t, 'gentleChoice', { move: <Move san={pendingNode.san} /> })
           : waiting
           ? t(arrowOn ? 'learnYourMoveArrow' : 'learnYourMoveMemory')
           : flow.status === 'playing' && next === 'opponent'
             ? t('learnOpponentPlays')
             : '';
   const interactive = waiting ? { color: row.color, onMove: handleMove } : null;
+
+  // the whole repertoire, the move being played marked; a click opens the line through that move
+  const repertoirePanel = (
+    <section className="learn-tree" data-testid="learn-tree" data-open={treePanel}>
+      <div className="learn-tree-head">
+        <button type="button" className="learn-tree-toggle" aria-expanded={treePanel} onClick={() => setTreePanel((v) => !v)} data-testid="learn-tree-toggle">
+          <span aria-hidden>{treePanel ? '▾' : '▸'}</span> {t('learnTreeHeading')}
+        </button>
+        {treePanel && <TreeFoldButtons tree={tree} onChange={setTreeOpen} />}
+      </div>
+      {treePanel && (
+        <NotationTree
+          tree={tree}
+          selected={treeSel}
+          onSelect={pickFromTree}
+          open={treeOpen}
+          onToggle={(nid) =>
+            setTreeOpen((prev) => {
+              const next = new Set(prev);
+              if (next.has(nid)) next.delete(nid);
+              else next.add(nid);
+              return next;
+            })
+          }
+          mark={(nid) => moveMark(tree, nid, cards)}
+          label={t('learnTreeHeading')}
+          testId="learn-tree-moves"
+        />
+      )}
+    </section>
+  );
 
   return (
     <Page
@@ -333,7 +365,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
         </button>
       }
     >
-      <div className="two-col learn">
+      <div className={`two-col learn${three ? ' three' : ''}`}>
         <div className="col-board" ref={colRef}>
           <BoardBar color={row.color} onChangeSide={row.sourceKind === 'built' ? undefined : () => go({ name: 'opening', id, switchColor: true })} flip={flip.button} />
           <div className={settings.showEvalBar ? 'board-with-eval' : undefined}>
@@ -380,7 +412,9 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
           <div className="comment-card" data-testid="comment">
             {(flow.step > 0 || (waiting && arrowOn)) && (
               <div className="comment-head">
-                <span className="move-label">{curNode.san}</span>
+                <span className="move-label">
+                  <Move san={curNode.san} />
+                </span>
                 <span className={`pill ${mine ? 'mine' : 'theirs'}`}>{mine ? t('yourMove') : t('opponentMove')}</span>
               </div>
             )}
@@ -413,41 +447,14 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
                   data-testid="learn-move"
                   data-current={i + 1 === flow.step ? 'true' : undefined}
                 >
-                  <SanText san={n.san} notation={settings.moveNotation} by={moverOf(n.fen)} />
+                  <SanText san={n.san} notation={settings.moveNotation} />
                 </span>
               )),
               tree.startFen,
             )}
           />
 
-          {/* the whole repertoire, the move being played marked; a click opens the line through that move */}
-          <section className="learn-tree" data-testid="learn-tree" data-open={treePanel}>
-            <div className="learn-tree-head">
-              <button type="button" className="learn-tree-toggle" aria-expanded={treePanel} onClick={() => setTreePanel((v) => !v)} data-testid="learn-tree-toggle">
-                <span aria-hidden>{treePanel ? '▾' : '▸'}</span> {t('learnTreeHeading')}
-              </button>
-              {treePanel && <TreeFoldButtons tree={tree} onChange={setTreeOpen} />}
-            </div>
-            {treePanel && (
-              <NotationTree
-                tree={tree}
-                selected={treeSel}
-                onSelect={pickFromTree}
-                open={treeOpen}
-                onToggle={(nid) =>
-                  setTreeOpen((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(nid)) next.delete(nid);
-                    else next.add(nid);
-                    return next;
-                  })
-                }
-                mark={(nid) => moveMark(tree, nid, cards)}
-                label={t('learnTreeHeading')}
-                testId="learn-tree-moves"
-              />
-            )}
-          </section>
+          {!three && repertoirePanel}
 
           {done && (
             <div className="line-done" data-testid="line-done">
@@ -468,7 +475,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
           {/* the action line stays at the bottom of the window, whatever the text above it is */}
           <div className="action-line" role="group" aria-label={t('learnActions')} data-testid="learn-actions">
             <div className="nav-buttons">
-              <button className="btn huge" onClick={goBack} disabled={flow.status === 'done' || (flow.step <= flow.from && flow.status === 'playing')} aria-label={t('back')} data-testid="learn-back">
+              <button className="btn huge" onClick={goBack} aria-label={t('back')} data-testid="learn-back" {...tipOff(flow.status === 'done' || (flow.step <= flow.from && flow.status === 'playing'), t('tipLearnStart'), `${t('tipMoveBack')} (←)`)}>
                 ← <kbd>←</kbd>
               </button>
               {/* keyed apart: the button that says "Next line" never turns into "Show move" under the same focus */}
@@ -477,14 +484,14 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
                   {isLast ? t('finish') : t('nextLine')} <kbd>→</kbd> / <kbd>Enter</kbd>
                 </button>
               ) : (
-                <button key="show" className="btn huge grow" onClick={showMove} disabled={!waiting} data-testid="learn-show">
+                <button key="show" className="btn huge grow" onClick={showMove} data-testid="learn-show" {...tipOff(!waiting, t('tipShowTurn'), t('tipLearnShow'))}>
                   {t('learnShow')}
                 </button>
               )}
             </div>
             <div className="action-links">
               {!done && (
-                <button className="link-button" onClick={nextLine} data-testid="learn-skip">
+                <button className="link-button" onClick={nextLine} data-testid="learn-skip" {...tip(t('tipSkip'))}>
                   {t('learnSkip')}
                 </button>
               )}
@@ -496,6 +503,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
             )}
           </div>
         </div>
+        {three && <div className="col-extra">{repertoirePanel}</div>}
       </div>
     </Page>
   );

@@ -2,6 +2,8 @@
 export type SqlValue = string | number | null;
 
 export interface SqlDriver {
+  /** Lets go of the data file (desktop and Android apps), before it is replaced. */
+  close?(): Promise<void>;
   execute(sql: string, params?: SqlValue[]): Promise<{ lastInsertId?: number; rowsAffected: number }>;
   select<T = Record<string, SqlValue>>(sql: string, params?: SqlValue[]): Promise<T[]>;
 }

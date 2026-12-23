@@ -16,6 +16,7 @@ import { Page, ProgressBar } from './components';
 import { levelFor } from './extendUi';
 import { useAsync } from './hooks';
 import { LEVEL_KEY } from './levelText';
+import { Moves, withMoves } from './SanText';
 
 type Phase = 'idle' | 'running' | 'preview' | 'cancelled' | 'empty' | 'error';
 
@@ -110,7 +111,7 @@ export function ExtendPage({ id, node }: { id: number; node: number }) {
   const { row, tree } = data;
   const title = t('extendTitle');
   const subtitle = row.name;
-  const from = <p className="muted" data-testid="extend-from">{t('extendFrom', { line: lineText(tree, node) })}</p>;
+  const from = <p className="muted" data-testid="extend-from">{withMoves(t, 'extendFrom', { line: <Moves text={lineText(tree, node)} /> })}</p>;
 
   // ------------------------------------------------------------ first time: level and thoroughness
   if (!asked) {

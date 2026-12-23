@@ -95,11 +95,10 @@ test('"Analyse" and "Play on from here" are under "More", once each, and start f
 
   await move(page, 'Nf3').click();
   const fen = await page.getByTestId('opening-board').getAttribute('data-fen');
-  // one of each on the page (the buttons were moved into "More", not copied)
+  await page.getByTestId('tree-more').click();
+  // one of each on the page: they are items of the menu only
   await expect(page.getByTestId('analyse-position')).toHaveCount(1);
   await expect(page.getByTestId('play-from-here')).toHaveCount(1);
-
-  await page.getByTestId('tree-more').locator('summary').click();
   await page.getByTestId('analyse-position').click();
   await expect(page.getByTestId('analysis-board')).toHaveAttribute('data-fen', fen!);
 });
@@ -149,7 +148,7 @@ test('"Delete branch" says how many moves and lines go, and removes them once co
   await branch.getByTestId('nt-move').first().click();
 
   await page.getByTestId('tree-delete').click();
-  await expect(page.getByTestId('tree-delete-ask')).toContainText('Delete 2 moves and 1 line?');
+  await expect(page.getByTestId('tree-delete-ask')).toContainText('Delete the branch from 3. Bc4? 2 moves and 1 line will be gone.');
   await page.getByTestId('tree-delete-no').click();
   await expect(move(page, 'Bc5')).toHaveCount(1);
 

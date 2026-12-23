@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moverOf, sanSegments } from '../../src/core/figurines';
+import { moveTokens, sanSegments } from '../../src/core/figurines';
 
 const text = (san: string, notation: 'letters' | 'symbols') =>
   sanSegments(san, notation)
@@ -16,7 +16,7 @@ describe('sanSegments', () => {
     expect(sanSegments('Qxd5+', 'symbols')).toEqual([{ symbol: '♛︎' }, { text: 'xd5+' }]);
     expect(sanSegments('Kg1', 'symbols')[0]).toEqual({ symbol: '♚︎' });
   });
-  it('symbols: the same symbol for both sides (the colour comes from the chip)', () => {
+  it('symbols: the same symbol for both sides (the move number tells who moves)', () => {
     expect(text('Bb5', 'symbols')).toBe('♝︎b5');
   });
   it('pawn moves and captures without a letter are unchanged', () => {
@@ -31,10 +31,12 @@ describe('sanSegments', () => {
   });
 });
 
-describe('moverOf', () => {
-  it('the side that moved is the opposite of the side to move after the move', () => {
-    // after 1. e4 it is Black to move, so White moved
-    expect(moverOf('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1')).toBe('white');
-    expect(moverOf('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2')).toBe('black');
+describe('moveTokens', () => {
+  const sans = (line: string) => moveTokens(line).flatMap((t) => ('san' in t ? [t.san] : []));
+  const whole = (line: string) => moveTokens(line).map((t) => ('san' in t ? t.san : t.text)).join('');
+  it('finds the moves in a numbered line and keeps everything between them', () => {
+    for (const line of ['1. e4 c5 2. Nf3 …', '2…Nf6', '2.dxe5', '3... O-O-O+, 4. e8=Q#']) expect(whole(line)).toBe(line);
+    expect(sans('1. e4 c5 2. Nf3 …')).toEqual(['e4', 'c5', 'Nf3']);
+    expect(sans('3... O-O-O+, 4. e8=Q#')).toEqual(['O-O-O', 'e8=Q']);
   });
 });

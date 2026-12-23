@@ -34,7 +34,7 @@ test('a line: model games in the panel, and the game opens where it leaves the l
   // nothing is looked up until the panel is opened
   expect(requests).toHaveLength(0);
   // the master games of the move selected in the tree are under "More" (the end of the main line is selected by default)
-  await page.getByTestId('tree-more').locator('summary').click();
+  await page.getByTestId('tree-more').click();
   await page.getByTestId('tree-masters').click();
   await page.getByTestId('model-login-btn').click();
   await expect(page.getByTestId('model-followed')).toContainText('move 3');
@@ -45,6 +45,8 @@ test('a line: model games in the panel, and the game opens where it leaves the l
 
   await page.getByTestId('model-open').click();
   await expect(page.getByTestId('game-view')).toBeVisible();
+  // the user did not play this game: the badge names their side of the line it was opened from
+  await expect(page.getByTestId('color-badge')).toHaveText('Your side: Black');
   // the replay stands where the game leaves the line; the move that leaves it is marked, and stepping on shows the note
   await expect(page.locator('.mv.deviation')).toHaveText(/e5/);
   await expect(page.locator('[data-testid="view-move"][data-current="true"]')).toHaveText(/Nc3/);

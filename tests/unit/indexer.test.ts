@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { INDEXER_MAX_RATE_LIMIT_ROUNDS, INDEXER_MAX_STUDY_ATTEMPTS } from '../../src/core/config';
 import { Indexer } from '../../src/core/indexer';
-import { LichessApi } from '../../src/core/lichess';
+import { LichessApi, OfflineError } from '../../src/core/lichess';
 import { CARO_STUDY_PGN } from '../fixtures/pgn';
 import { realCatalog } from './helpers';
 import { MemoryIndexStore, MockHttp, res } from './mocks';
@@ -119,6 +119,22 @@ describe('background indexer', () => {
     await indexer.runAuthor('testauthor');
     expect([...store.studies.values()].every((s) => s.state === 'ready')).toBe(true);
     expect(http.count('GET', '/api/study/by/')).toBe(listCalls); // did not re-list
+  });
+
+  it('stops at once without a connection and uses up no attempts', async () => {
+    const { http, store, indexer } = setup();
+    let online = false;
+    http.routes.unshift((_method, url) => {
+      if (!online && url.includes('.pgn')) throw new OfflineError();
+      return undefined;
+    });
+    expect(await indexer.runAll(['someone'])).toBe('offline');
+    const waiting = await store.pendingStudies();
+    expect(waiting.map((s) => [s.state, s.attempts])).toEqual([['pending', 0], ['pending', 0]]);
+    expect(http.calls.filter((c) => c.url.includes('.pgn'))).toHaveLength(1);
+    online = true;
+    expect(await indexer.runAll(['someone'])).toBeUndefined();
+    expect((await store.getStudy('AAAAAAAA'))?.state).toBe('ready');
   });
 
   it('marks a failing study as failed without stopping the author', async () => {

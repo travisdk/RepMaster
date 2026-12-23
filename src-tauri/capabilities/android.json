@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/android-schema.json",
+  "identifier": "android",
+  "description": "Permissions of the Android app only",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": [
+    "deep-link:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    { "identifier": "fs:allow-remove", "allow": [{ "path": "$DOCUMENT/*" }] },
+    { "identifier": "fs:allow-read-file", "allow": [{ "path": "$DOCUMENT/*" }] },
+    { "identifier": "fs:allow-write-file", "allow": [{ "path": "$DOCUMENT/*" }] }
+  ]
+}

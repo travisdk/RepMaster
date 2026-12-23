@@ -125,6 +125,14 @@ pub fn stage_restore(app: tauri::AppHandle, name: String) -> Result<(), String> 
     stage_in(&backup_folder(&app)?, &config, &name)
 }
 
+/// Puts a staged backup in place without a restart, for Android, where an app cannot start itself again. The page must
+/// have closed the data first, and loads itself again afterwards.
+#[tauri::command]
+pub fn apply_restore(app: tauri::AppHandle) -> Result<bool, String> {
+    let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    apply_pending_in(&config).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn restart_app(app: tauri::AppHandle) {
     app.restart();

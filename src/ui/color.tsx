@@ -7,6 +7,7 @@ import type { Color } from '../core/types';
 import { useApp } from './app';
 import { Board } from './Board';
 import { useKeys } from './hooks';
+import { tip } from './tip';
 
 /** The colour the user wants to play in an opening family; remembered per family on this computer. */
 export function useColorChoice(family: string, fallback: Color): [Color, (c: Color) => void] {
@@ -58,16 +59,16 @@ export function ColorPicker({ value, onChange, suggested, name }: { value: Color
 }
 
 /** "You play White": always visible next to the board; clickable where the side can be changed. */
-export function ColorBadge({ color, onClick }: { color: Color; onClick?: () => void }) {
+export function ColorBadge({ color, onClick, label = 'you' }: { color: Color; onClick?: () => void; label?: 'you' | 'side' }) {
   const { t } = useApp();
-  const text = t(color === 'white' ? 'youPlayWhite' : 'youPlayBlack');
+  const text = label === 'side' ? t('yourSide', { side: t(color === 'white' ? 'white' : 'black') }) : t(color === 'white' ? 'youPlayWhite' : 'youPlayBlack');
   const inner = (
     <>
       <span className={`dot ${color}`} aria-hidden /> {text}
     </>
   );
   return onClick ? (
-    <button className="color-badge clickable" onClick={onClick} title={t('changeSideHint')} data-testid="color-badge" data-color={color}>
+    <button className="color-badge clickable" onClick={onClick} data-testid="color-badge" data-color={color} {...tip(t('changeSideHint'))}>
       {inner}
     </button>
   ) : (
@@ -86,7 +87,7 @@ export function useFlip(saved: Color): { orientation: Color; flipped: boolean; b
   const [flipped, setFlipped] = useState(false);
   useKeys({ f: () => setFlipped((f) => !f) }, []);
   const button = (
-    <button className="btn ghost small" onClick={() => setFlipped((f) => !f)} aria-pressed={flipped} title={`${t('flipBoard')} (F)`} data-testid="flip-board">
+    <button className="btn ghost small" onClick={() => setFlipped((f) => !f)} aria-pressed={flipped} data-testid="flip-board" {...tip(`${t('flipBoard')} (F)`)}>
       ⇅ {t('flipBoard')} <kbd>F</kbd>
     </button>
   );
@@ -94,10 +95,10 @@ export function useFlip(saved: Color): { orientation: Color; flipped: boolean; b
 }
 
 /** The line above a board: which side you play, and the flip button. */
-export function BoardBar({ color, onChangeSide, flip }: { color: Color; onChangeSide?: () => void; flip: ReactElement }) {
+export function BoardBar({ color, label, onChangeSide, flip }: { color?: Color; label?: 'you' | 'side'; onChangeSide?: () => void; flip: ReactElement }) {
   return (
     <div className="board-bar">
-      <ColorBadge color={color} onClick={onChangeSide} />
+      {color && <ColorBadge color={color} label={label} onClick={onChangeSide} />}
       {flip}
     </div>
   );

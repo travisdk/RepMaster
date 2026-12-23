@@ -11,11 +11,13 @@ import { Board } from './Board';
 import { copyText } from './clipboard';
 import { BoardBar, useFlip } from './color';
 import { Page, YouAreIn } from './components';
+import type { PageAction, PageBack } from './components';
 import { EvalBarView } from './EvalBar';
 import { FoldText } from './FoldText';
-import { useAsync, useKeys } from './hooks';
+import { useAsync, useKeys, useThreeColumns } from './hooks';
 import { useLiveAnalysis } from './live';
 import { MoveList, useBoardHeight } from './MoveList';
+import { tipOff } from './tip';
 
 /** A saved game, replayed: the board, the moves (with variations) and the notes that come with them. */
 export function GameViewPage({ id }: { id: number }) {
@@ -38,8 +40,22 @@ export function GameViewPage({ id }: { id: number }) {
 /** What the replay needs from a game: its PGN and the facts that go with it. */
 export type ReplayRow = Pick<PlayedGameRow, 'pgn' | 'color' | 'result' | 'opening' | 'deviationPly'>;
 
-/** A game replayed from its PGN. `startNode` is where the replay starts (a node of the game); `extra` adds buttons. */
-export function GameReplay({ row, startNode = 0, extra, leftNote }: { row: ReplayRow; startNode?: number; extra?: ReactNode; leftNote?: string }) {
+interface ReplayProps {
+  row: ReplayRow;
+  startNode?: number;
+  /** A line beside the title (where the game comes from). */
+  extra?: ReactNode;
+  /** A button of its own among those in the page head. */
+  action?: PageAction;
+  back?: PageBack;
+  /** How the badge above the board names the colour: the user played it, it is their side of a line, or not at all. */
+  badge?: 'you' | 'side' | 'none';
+  leftNote?: string;
+  side?: (moves: { san: string; uci: string }[]) => ReactNode;
+}
+
+/** A game replayed from its PGN. `startNode` is where the replay starts (a node of the game). */
+export function GameReplay({ row, startNode = 0, ...rest }: ReplayProps) {
   const { t } = useApp();
   const game = useMemo(() => parseViewGame(row.pgn), [row.pgn]);
   if (!game) {
@@ -51,16 +67,17 @@ export function GameReplay({ row, startNode = 0, extra, leftNote }: { row: Repla
       </Page>
     );
   }
-  return <Replay game={game} row={row} startNode={startNode} extra={extra} leftNote={leftNote} />;
+  return <Replay game={game} row={row} startNode={startNode} {...rest} />;
 }
 
-function Replay({ game, row, startNode, extra, leftNote }: { game: ViewGame; row: ReplayRow; startNode: number; extra?: ReactNode; leftNote?: string }) {
+function Replay({ game, row, startNode, extra, action, back: from, badge = 'you', leftNote, side }: ReplayProps & { game: ViewGame; startNode: number }) {
   const { t, go, settings } = useApp();
   const [cursor, setCursor] = useState(startNode);
   const colRef = useRef<HTMLDivElement>(null);
   const boardH = useBoardHeight(colRef);
   const flip = useFlip(row.color);
   const node = game.nodes[cursor]!;
+  const three = useThreeColumns();
   const line = useMemo(() => mainLine(game), [game]);
   const last = line.at(-1) ?? 0;
   const onLine = cursor === 0 || line.includes(cursor);
@@ -92,7 +109,7 @@ function Replay({ game, row, startNode, extra, leftNote }: { game: ViewGame; row
         onClick={() => setCursor(id)}
         data-testid="view-move"
       >
-        <SanText san={n.san} notation={settings.moveNotation} by={n.by ?? 'white'} />
+        <SanText san={n.san} notation={settings.moveNotation} />
       </button>
     );
   });
@@ -103,35 +120,34 @@ function Replay({ game, row, startNode, extra, leftNote }: { game: ViewGame; row
   const result = row.result !== '*' ? row.result : h.Result && h.Result !== '*' ? h.Result : undefined;
   const opening = row.opening || h.Opening;
 
-  return (
-    <Page
-      title={t('gameViewTitle')}
-      subtitle={
+  const headers = (
         <span data-testid="view-headers">
           {players}
           {date ? ` · ${date}` : ''}
           {result ? ` · ${result}` : ''}
           {opening ? ` · ${opening}` : ''}
         </span>
-      }
-      actions={
-        <div className="row-actions">
-          <button className="btn ghost small" onClick={() => go({ name: 'analysis', fen: node.fen })} data-testid="view-analyse">
-            {t('gameAnalyseHere')}
-          </button>
-          <button className="btn ghost small" onClick={() => go({ name: 'masters', fen: node.fen })} data-testid="view-masters">
-            {t('mastersHere')}
-          </button>
-          {extra}
-          <button className="btn ghost small" onClick={() => void copyText(row.pgn)} data-testid="view-copy">
-            {t('copyPgn')}
-          </button>
-        </div>
-      }
+  );
+  const actions: PageAction[] = [
+    { label: t('gameAnalyseHere'), testId: 'view-analyse', run: () => go({ name: 'analysis', fen: node.fen }) },
+    { label: t('mastersHere'), testId: 'view-masters', run: () => go({ name: 'masters', fen: node.fen }) },
+    ...(action ? [action] : []),
+    { label: t('copyPgn'), testId: 'view-copy', run: () => void copyText(row.pgn) },
+  ];
+  const check = side?.(line.map((id) => ({ san: game.nodes[id]!.san, uci: game.nodes[id]!.uci ?? '' })));
+
+  // on a wide window what is known about the game, and its buttons, have a column of their own
+  return (
+    <Page
+      title={t('gameViewTitle')}
+      subtitle={three ? undefined : headers}
+      back={from}
+      actions={three ? undefined : extra}
+      menu={three ? undefined : actions}
     >
-      <div className="two-col play game-view" data-testid="game-view">
+      <div className={`two-col play game-view${three ? ' three' : ''}`} data-testid="game-view">
         <div className="col-board" ref={colRef}>
-          <BoardBar color={row.color} flip={flip.button} />
+          <BoardBar color={badge === 'none' ? undefined : row.color} label={badge === 'side' ? 'side' : 'you'} flip={flip.button} />
           <Board
             fen={node.fen}
             orientation={flip.orientation}
@@ -139,16 +155,16 @@ function Replay({ game, row, startNode, extra, leftNote }: { game: ViewGame; row
             testId="view-board"
           />
           <nav className="row-actions view-nav" aria-label={t('gameNavigation')}>
-            <button className="btn ghost" onClick={() => setCursor(0)} disabled={cursor === 0} aria-label={t('gameFirst')} data-testid="view-first">
+            <button className="btn ghost" onClick={() => setCursor(0)} aria-label={t('gameFirst')} data-testid="view-first" {...tipOff(cursor === 0, t('tipAtStart'), `${t('gameFirst')} (Home)`)}>
               ⏮
             </button>
-            <button className="btn ghost" onClick={back} disabled={cursor === 0} aria-label={t('gamePrev')} data-testid="view-prev">
+            <button className="btn ghost" onClick={back} aria-label={t('gamePrev')} data-testid="view-prev" {...tipOff(cursor === 0, t('tipAtStart'), `${t('gamePrev')} (←)`)}>
               ◀
             </button>
-            <button className="btn ghost" onClick={forward} disabled={cursor === last} aria-label={t('gameNext')} data-testid="view-next">
+            <button className="btn ghost" onClick={forward} aria-label={t('gameNext')} data-testid="view-next" {...tipOff(cursor === last, t('tipAtEnd'), `${t('gameNext')} (→)`)}>
               ▶
             </button>
-            <button className="btn ghost" onClick={() => setCursor(last)} disabled={cursor === last} aria-label={t('gameLast')} data-testid="view-last">
+            <button className="btn ghost" onClick={() => setCursor(last)} aria-label={t('gameLast')} data-testid="view-last" {...tipOff(cursor === last, t('tipAtEnd'), `${t('gameLast')} (End)`)}>
               ⏭
             </button>
           </nav>
@@ -167,7 +183,7 @@ function Replay({ game, row, startNode, extra, leftNote }: { game: ViewGame; row
               <div className="row-actions">
                 {alternatives.map((id) => (
                   <button key={id} className="btn ghost small" onClick={() => setCursor(id)} data-testid="view-variation">
-                    {game.nodes[id]!.san}
+                    <SanText san={game.nodes[id]!.san} notation={settings.moveNotation} />
                   </button>
                 ))}
               </div>
@@ -180,8 +196,25 @@ function Replay({ game, row, startNode, extra, leftNote }: { game: ViewGame; row
             rows={pairMoves(items, game.startFen)}
             empty={<span className="muted">{t('noMovesYet')}</span>}
           />
+          {!three && check}
           {settings.showEvalBar && <EvalBarView share={share} orientation={flip.orientation} />}
         </div>
+        {three && (
+          <div className="col-extra">
+            <section className="panel game-info" data-testid="game-info">
+              {headers}
+              {extra}
+              <div className="game-info-actions">
+                {actions.map((a) => (
+                  <button key={a.testId} type="button" className={`btn ghost small ${a.className ?? ''}`} onClick={a.run} disabled={a.disabled} aria-pressed={a.pressed} data-testid={a.testId}>
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+            {check}
+          </div>
+        )}
       </div>
     </Page>
   );

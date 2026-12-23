@@ -19,6 +19,7 @@ pnpm install
 pnpm dev          # web UI in the browser
 pnpm tauri dev    # desktop app
 pnpm test         # unit tests (vitest, tests/unit)
+pnpm test:slow    # the slow unit tests (*.slow.test.ts)
 pnpm e2e          # Playwright flows (tests/e2e), all network mocked
 cargo test --lib  # in src-tauri: Rust unit tests
 pnpm tauri build  # release build
@@ -55,6 +56,14 @@ The first time you are signed in, RepMaster asks whether it should fetch your ow
 rapid, classical and correspondence games (no bullet, no variants) are saved as the collection "Lichess: <name>", and
 new ones are fetched each time RepMaster starts. They show up under Games and in "Your games from this position" on the
 Analysis screen. Settings has the on/off switch, "Sync now", and a button that removes the fetched games again.
+
+Games from Chess.com can be fetched too: write your username under Settings, *Chess.com* (no sign-in). Blitz, rapid and
+daily games (no bullet, no variants) are saved as the collection "Chess.com: <name>". The first time every month is
+fetched; later only new months and the current one. A fetched game from either site can be checked against your
+repertoire (the *opening check*) when you open it. RepMaster uses Chess.com's public
+[Published-Data API](https://www.chess.com/news/view/published-data-api): read only, one request at a time, with only the
+username in the address. RepMaster is not affiliated with Chess.com and uses none of its board colours, pieces, sounds or
+symbols.
 
 ## Repertoire, colours, explanations and tactics
 
@@ -214,11 +223,12 @@ A downloaded AppImage must be made executable first (`chmod +x repmaster_*.AppIm
 
 CI (`.github/workflows/ci.yml`) checks every push and pull request to `main` on Linux and Windows. The
 workflow *Build packages* (`.github/workflows/build.yml`) is started by hand (`gh workflow run build.yml`)
-and builds `.deb`, `.rpm`, AppImage and a Windows installer (NSIS, `.exe`), with one `SHA256SUMS` for all of them. Nothing
-is released or signed; the files are kept as a workflow artifact for 30 days.
+and builds `.deb`, `.rpm`, AppImage, a Windows installer (NSIS, `.exe`) and a signed Android APK, with one `SHA256SUMS` for all
+of them and a build provenance attestation for each. Nothing is released by the workflow; the files are kept as a workflow
+artifact for 30 days. Only the APK is signed, with the project's release key (see [Android](#android)).
 
 For the version 1.0.0-beta.5 the files are `repmaster_1.0.0-beta.5_amd64.deb`, `repmaster-1.0.0-beta.5-1.x86_64.rpm`,
-`repmaster_1.0.0-beta.5_amd64.AppImage` and `RepMaster_1.0.0-beta.5_x64-setup.exe`. The version inside the `.deb` is
+`repmaster_1.0.0-beta.5_amd64.AppImage`, `RepMaster_1.0.0-beta.5_x64-setup.exe` and `repmaster_1.0.0-beta.5_android.apk`. The version inside the `.deb` is
 `1.0.0~beta.5` and inside the `.rpm` `1.0.0~beta.5`, so both sort before 1.0.0. An MSI is not built: it allows only numeric
 pre-release labels.
 
@@ -228,8 +238,113 @@ pnpm release:download   # latest successful build on main into dist/release, che
 
 `dist/` is emptied by every build of the app, so copy the files elsewhere if you want to keep them.
 
+A GitHub release is made by hand from those files, the APK along with the others:
+
+```
+pnpm release:download
+gh release create v<version> --prerelease --title "RepMaster <version>" --notes "..." dist/release/*
+```
+
 The Windows installer (NSIS, `.exe`) of **1.0.0-beta.2** has been tried on **Windows 11**. It is not signed, so Windows will
 warn before running it.
+
+## Android
+
+RepMaster also runs on Android 7.0 or newer, phones and tablets (`dk.henrikjuhl.repmaster`). There is no iOS version, and it
+is not on Google Play or F-Droid: the APK is a file on the GitHub releases.
+
+### Installing
+
+1. Download `repmaster_<version>_android.apk` from the [releases](https://github.com/travisdk/RepMaster/releases) on the phone.
+2. Open the file. Android asks you to allow installing unknown apps from the browser or file manager you used; allow it, and
+   turn it off again afterwards if you like.
+
+To check the file on a computer before installing it:
+
+```
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify repmaster_<version>_android.apk --repo travisdk/RepMaster
+```
+
+The first compares the file with the release's checksum list. The second shows that the file was built by this repository's
+workflow on GitHub, from a given commit (it works the same for the other packages).
+
+For updates, add `https://github.com/travisdk/RepMaster` to [Obtainium](https://github.com/ImranR98/Obtainium), which watches
+the GitHub releases (turn on "include prereleases" while the versions are betas).
+
+The app asks for **one permission: internet**. There is **no synchronisation with the desktop app** yet: use *Settings → Backup*
+to save everything as one file and restore it on the other device.
+
+### Offline and online
+
+| Works without a network | Needs the network |
+| --- | --- |
+| Starting the app, with all fonts, icons, pieces and sounds | Opening a Lichess study or chapter link |
+| Your repertoire, Learn, Drill | "What is played here", building a repertoire, finding gaps |
+| Tactics puzzles | Master games (except the starred ones) |
+| Analysis and playing against the computer (Stockfish) | Fetching your Lichess and Chess.com games |
+| Opening catalogue and Wikibooks texts | Signing in, and finding studies by the curated authors |
+| Importing PGN files, backup and restore | |
+
+Without a network the last column shows a message or what is already saved. Looking for studies starts again by itself within
+about 30 seconds of the network coming back.
+
+### How it differs from the desktop app
+
+- Signing in with Lichess opens the browser, which returns to the app through `dk.henrikjuhl.repmaster://oauth`. A personal
+  token can be pasted in Settings instead.
+- There is no system keychain to use, so the sign-in is kept in the app's own data, which is left out of Android's cloud backup.
+- Files are saved and opened through Android's own dialogs. Restoring replaces what is there without first saving a copy, so
+  make a backup first if you want to be able to go back.
+- A long press on a move in the tree opens its menu. The back button or gesture closes an open menu, then goes back a page.
+
+### Building it
+
+Needed (versions used here; Linux):
+
+1. JDK 17 (for example [Eclipse Temurin](https://adoptium.net/)).
+2. The Android [command line tools](https://developer.android.com/studio#command-line-tools-only), unpacked to
+   `$ANDROID_HOME/cmdline-tools/latest`, and then:
+   `sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.2.13676358"`
+3. The Rust targets: `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`
+4. The environment variables:
+
+```
+export JAVA_HOME=$HOME/Android/jdk
+export ANDROID_HOME=$HOME/Android/Sdk
+export NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
+export PATH=$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+```
+
+See also [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/). Then:
+
+```
+pnpm tauri android build --apk --target x86_64 aarch64 armv7   # signed APK, in src-tauri/gen/android/app/build/outputs/apk/
+pnpm tauri android dev                                          # on a connected device or emulator
+```
+
+The project in `src-tauri/gen/android` was made with `pnpm tauri android init` and is committed, with these changes by hand:
+`MainActivity.kt` (safe areas, back, colour of the system bars), `AndroidManifest.xml` (only the internet permission, no cloud
+backup), `app/build.gradle.kts` (signing, and `versionCode` from the version: 1.0.0-beta.5 is 1000005, 1.0.0 is 1000099) and
+the icons (`pnpm tauri icon assets/logo/android-icon.json -o <folder>`, then copy `<folder>/android/*` to `app/src/main/res/`).
+
+The self-test of the bundled engine: `adb shell am start -a android.intent.action.VIEW -d dk.henrikjuhl.repmaster://selftest`;
+the result is in `adb logcat` of a debug build.
+
+### The release key
+
+Android only updates an app with a file signed by the same key. **If the key is lost, people who have the app can never update
+it**; they would have to remove it and lose their data. The key is kept outside the repository, in `~/.repmaster-android/`
+(`repmaster-release.jks` and `keystore.properties` with the password). Keep a copy of both somewhere safe, and never commit them.
+The build reads `~/.repmaster-android/keystore.properties` (or the file named by `REPMASTER_KEYSTORE_PROPERTIES`); without it
+the APK is left unsigned.
+
+For the workflow on GitHub, the key is put in two repository secrets:
+
+```
+base64 -w0 ~/.repmaster-android/repmaster-release.jks | gh secret set ANDROID_KEYSTORE_BASE64 --repo travisdk/RepMaster
+sed -n 's/^storePassword=//p' ~/.repmaster-android/keystore.properties | tr -d '\n' | gh secret set ANDROID_KEYSTORE_PASSWORD --repo travisdk/RepMaster
+```
 
 ## Data and credits
 
@@ -243,6 +358,7 @@ has to be run when building the app.
 | Tactics puzzles | [Lichess puzzle database](https://database.lichess.org/#puzzles) | CC0 |
 | Chess engine | [Stockfish](https://stockfishchess.org/) 19 via [stockfish.js](https://github.com/nmrugg/stockfish.js) (WebAssembly) | GPL-3.0 (`public/stockfish/LICENSE-GPL-3.0.txt`) |
 | What is played (explorer) | Lichess opening explorer, asked live and cached for 30 days on the user's computer | Lichess terms; not stored in the repository |
+| Your own Chess.com games | Chess.com Published-Data API, only when you ask for them | Chess.com's terms; kept on your computer, not in the repository |
 | Studies | Lichess, by their authors | shown with credit and a link; never copied into the app's files |
 
 ### Generating the data again

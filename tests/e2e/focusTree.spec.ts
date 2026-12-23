@@ -29,8 +29,12 @@ async function openOpening(page: Page) {
 
 const move = (page: Page, san: string) => page.locator(`[data-testid="nt-move"][data-san="${san}"]`).first();
 /** The side branch whose first move has this number and SAN, e.g. ("1…", "c5"). */
-const branch = (page: Page, num: string, san: string) =>
-  page.getByTestId('nt-var').filter({ has: page.locator(`:scope > [data-testid="nt-move"][data-san="${san}"]`) }).filter({ has: page.locator(':scope > [data-testid="nt-move"] > .nt-num', { hasText: num }) }).first();
+const branch = (page: Page, num: string, san: string) => {
+  // the branch's own first move: directly in it, or in the wrapper that holds a move and its "⋯" button
+  const first = `:scope > [data-testid="nt-move"][data-san="${san}"], :scope > .nt-with-menu > [data-testid="nt-move"][data-san="${san}"]`;
+  const number = ':scope > [data-testid="nt-move"] > .nt-num, :scope > .nt-with-menu > [data-testid="nt-move"] > .nt-num';
+  return page.getByTestId('nt-var').filter({ has: page.locator(first) }).filter({ has: page.locator(number, { hasText: num }) }).first();
+};
 const selectedSan = (page: Page) => page.locator('[data-testid="nt-move"][aria-selected="true"]').getAttribute('data-san');
 
 test('only the way to the current move is open: every other branch is one short row with "+", its first move, its lines and its status', async ({ page }) => {
@@ -209,12 +213,12 @@ test('Learn: "Starting position" before the first move, and the name of the open
   await expect(box.locator('.eco')).toHaveText(/^[A-E]\d\d$/);
 });
 
-test('Learn: a line beyond the catalog shows the last known name with "out of book"', async ({ page }) => {
+test('Learn: a line beyond the catalog shows the last known name and the move it belongs to', async ({ page }) => {
   await importAs(page, '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. h4 h5 5. a4 a5', 'white');
   await playLearnLine(page, 'white');
   const box = page.getByTestId('you-are-in');
-  await expect(box).toHaveAttribute('data-where', 'out-of-book');
-  await expect(box).toContainText('out of book');
+  await expect(box).toHaveAttribute('data-where', 'earlier');
+  await expect(box.getByTestId('named-after')).toHaveText(/^· after \d+\.(\.\.)?\S+$/);
   await expect(box.locator('.name')).not.toHaveText('Not a named opening');
   await expect(box.locator('.eco')).toHaveText(/^[A-E]\d\d$/);
 });

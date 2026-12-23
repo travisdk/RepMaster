@@ -8,6 +8,8 @@ import { Board } from './Board';
 import { ColorPicker, useFlip } from './color';
 import { YouAreIn } from './components';
 import { sounds } from './sound';
+import { Moves } from './SanText';
+import { tipOff } from './tip';
 
 /** The name the guide suggests for a line: the last opening of the catalog that the line passes through. */
 export function suggestedName(catalog: Parameters<typeof recognizeAlong>[0], line: OwnLine): string {
@@ -47,13 +49,13 @@ export function OwnStart({ ucis, onUcis, color, onColor, name, onName }: { ucis:
         <h2>{t('buildOwnTitle')}</h2>
         <p className="muted">{t('buildOwnHint')}</p>
         <p className="own-moves lead" data-testid="own-moves" data-count={line.sans.length}>
-          {line.sans.length > 0 ? ownLineText(line) : <span className="muted">{t('buildOwnNone')}</span>}
+          {line.sans.length > 0 ? <Moves text={ownLineText(line)} /> : <span className="muted">{t('buildOwnNone')}</span>}
         </p>
         <div className="row-actions">
-          <button className="btn" disabled={line.ucis.length === 0} onClick={() => onUcis(line.ucis.slice(0, -1))} data-testid="own-undo">
+          <button className="btn" onClick={() => onUcis(line.ucis.slice(0, -1))} data-testid="own-undo" {...tipOff(line.ucis.length === 0, t('tipNoOwnMoves'))}>
             {t('buildOwnUndo')}
           </button>
-          <button className="btn ghost" disabled={line.ucis.length === 0} onClick={() => onUcis([])} data-testid="own-clear">
+          <button className="btn ghost" onClick={() => onUcis([])} data-testid="own-clear" {...tipOff(line.ucis.length === 0, t('tipNoOwnMoves'))}>
             {t('buildOwnClear')}
           </button>
         </div>

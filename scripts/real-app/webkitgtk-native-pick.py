@@ -9,6 +9,8 @@ import sys
 import time
 import gi
 
+import isolate  # noqa: F401  (temporary data folders; must come before gi is used)
+
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import GLib, Gtk, WebKit2  # noqa: E402

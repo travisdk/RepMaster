@@ -5,6 +5,8 @@ import { isTauri } from './drivers';
 import { openExternal } from './http';
 import { FallbackSecretStore } from './secrets';
 import type { Repos } from './repositories';
+import { deepLinkLoopback } from './androidLogin';
+import { isAndroidApp } from './platform';
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 const invoke: Invoke = async (cmd, args) => (await import('@tauri-apps/api/core')).invoke(cmd, args);
@@ -54,11 +56,13 @@ export function createAuth(repos: Repos, http: HttpClient, lang: () => string, t
     delete: (k: string) => repos.settings.deleteRaw(k),
   };
   const fake = testFakeLogin ? fakeLoopback() : undefined;
+  const android = isAndroidApp();
   return new LichessAuth({
     http,
     meta,
-    secrets: new FallbackSecretStore(isTauri() ? tauriKeychain : undefined, meta),
-    loopback: isTauri() ? tauriLoopback : fake?.loopback,
+    // Tauri has no secure store for Android: the login is kept in the app's own data, which other apps cannot read
+    secrets: new FallbackSecretStore(isTauri() && !android ? tauriKeychain : undefined, meta),
+    loopback: android ? deepLinkLoopback() : isTauri() ? tauriLoopback : fake?.loopback,
     openUrl: fake ? fake.open : openExternal,
     lang,
   });

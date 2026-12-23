@@ -1,3 +1,5 @@
+import { gameSource, userColorIn } from '../core/gameSource';
+import { OpeningCheckPanel } from './OpeningCheckPanel';
 import { useState } from 'react';
 import { isRateLimited } from '../core/lichess';
 import type { MasterGameRef } from '../core/lichess';
@@ -20,7 +22,15 @@ function starredFromPgn(id: string, pgn: string): Omit<StarredMaster, 'savedAt'>
   return { id, pgn, white: s.white, black: s.black, whiteRating: s.whiteRating, blackRating: s.blackRating, year: s.year, result: s.result };
 }
 
-function StarToggle({ id, starred, getPgn, onChange }: { id: string; starred: boolean; getPgn?: () => Promise<string>; onChange: () => void }) {
+interface Star {
+  id: string;
+  starred: boolean;
+  getPgn?: () => Promise<string>;
+  onChange: () => void;
+}
+
+/** Saving a master game and forgetting it again, for a button in a list or in the page head. */
+function useStar({ id, starred, getPgn, onChange }: Star) {
   const { repos, t } = useApp();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -43,23 +53,26 @@ function StarToggle({ id, starred, getPgn, onChange }: { id: string; starred: bo
       setBusy(false);
     }
   }
+  return { label: starred ? t('mastersUnstar') : t('mastersStar'), busy, failed, toggle };
+}
+
+function StarFailed() {
+  const { t } = useApp();
+  return (
+    <span className="muted small" role="status">
+      {t('mastersGameFailed')}
+    </span>
+  );
+}
+
+function StarToggle(props: Star) {
+  const { label, busy, failed, toggle } = useStar(props);
   return (
     <>
-      <button
-        type="button"
-        className={`btn ghost small star ${starred ? 'on' : ''}`}
-        aria-pressed={starred}
-        onClick={() => void toggle()}
-        disabled={busy}
-        data-testid="master-star"
-      >
-        {starred ? t('mastersUnstar') : t('mastersStar')}
+      <button type="button" className={`btn ghost small star ${props.starred ? 'on' : ''}`} aria-pressed={props.starred} onClick={() => void toggle()} disabled={busy} data-testid="master-star">
+        {label}
       </button>
-      {failed && (
-        <span className="muted small" role="status">
-          {t('mastersGameFailed')}
-        </span>
-      )}
+      {failed && <StarFailed />}
     </>
   );
 }
@@ -133,6 +146,7 @@ export function MastersPage({ fen }: { fen: string }) {
 export function MasterGamePage({ id, fen, color = 'white', modelLine }: { id: string; fen?: string; color?: Color; modelLine?: boolean }) {
   const { t, repos, api, go, version, bump } = useApp();
   const row = useAsync(() => loadMasterPgn(repos.starredMasters, api, id), [id, version]);
+  const star = useStar({ id, starred: !!row.data?.starred, onChange: bump, getPgn: async () => row.data!.pgn });
   if (row.error !== undefined) {
     return (
       <Page title={t('mastersGameTitle')}>
@@ -159,21 +173,15 @@ export function MasterGamePage({ id, fen, color = 'white', modelLine }: { id: st
   const startNode = game.nodes[start]!;
   const leftAt = modelLine && start > 0 && startNode.children.length > 0 ? startNode.ply + 1 : null;
   return (
-    <>
-      {fen && !modelLine && (
-        <div className="row-actions">
-          <button className="btn ghost small" onClick={() => go({ name: 'masters', fen })} data-testid="master-back">
-            {t('mastersBack')}
-          </button>
-        </div>
-      )}
-      <GameReplay
-        row={{ pgn, color, result: '*', opening: '', deviationPly: leftAt }}
-        startNode={start}
-        leftNote={modelLine ? t('modelLeftHere') : undefined}
-        extra={<StarToggle id={id} starred={row.data.starred} onChange={bump} getPgn={async () => pgn} />}
-      />
-    </>
+    <GameReplay
+      row={{ pgn, color, result: '*', opening: '', deviationPly: leftAt }}
+      startNode={start}
+      leftNote={modelLine ? t('modelLeftHere') : undefined}
+      back={fen && !modelLine ? { label: t('mastersBack'), testId: 'master-back', run: () => go({ name: 'masters', fen }) } : undefined}
+      badge={modelLine ? 'side' : 'none'}
+      action={{ label: star.label, testId: 'master-star', run: () => void star.toggle(), disabled: star.busy, pressed: row.data.starred, className: row.data.starred ? 'star on' : 'star' }}
+      extra={star.failed && <StarFailed />}
+    />
   );
 }
 
@@ -181,7 +189,8 @@ export function MasterGamePage({ id, fen, color = 'white', modelLine }: { id: st
 export function LibraryGamePage({ id, fen }: { id: number; fen?: string }) {
   const { t, repos, version } = useApp();
   const row = useAsync(() => repos.library.gamePgn(id).then((pgn) => pgn ?? null), [id, version]);
-  if (row.data === undefined) return <main className="page" />;
+  const collection = useAsync(() => repos.library.collectionOf(id).then((name) => name ?? ''), [id, version]);
+  if (row.data === undefined || collection.data === undefined) return <main className="page" />;
   if (row.data === null) {
     return (
       <Page title={t('gameViewTitle')}>
@@ -201,5 +210,15 @@ export function LibraryGamePage({ id, fen }: { id: number; fen?: string }) {
       </Page>
     );
   }
-  return <GameReplay row={{ pgn: row.data, color: 'white', result: '*', opening: '', deviationPly: null }} startNode={fen ? startNodeFor(game, fen) : 0} />;
+  // a game fetched from a chess site: the user's side is known, so it can be checked against the repertoire
+  const mine = userColorIn(collection.data, game.headers.White ?? '', game.headers.Black ?? '');
+  return (
+    <GameReplay
+      row={{ pgn: row.data, color: mine ?? 'white', result: '*', opening: '', deviationPly: null }}
+      startNode={fen ? startNodeFor(game, fen) : 0}
+      badge={mine ? 'you' : 'none'}
+      side={mine && ((moves) => <OpeningCheckPanel key={id} userColor={mine} moves={moves} />)}
+      extra={gameSource(collection.data) && <span className="muted small" data-testid="view-source">{gameSource(collection.data)}</span>}
+    />
+  );
 }

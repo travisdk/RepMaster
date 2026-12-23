@@ -11,11 +11,19 @@ import { copyText } from './clipboard';
 import { Empty, Page, TrashIcon } from './components';
 import { useAsync } from './hooks';
 import { LibrarySection, StarredMastersSection } from './Library';
+import { tip } from './tip';
+import { isAndroidApp } from '../data/platform';
+import { saveFileAs } from '../data/androidFiles';
 
 const OUTCOME_KEY: Record<UserOutcome, Key> = { win: 'resultWin', loss: 'resultLoss', draw: 'resultDraw' };
 
 /** Save text as a file (a download in the browser). */
 export function saveTextFile(name: string, text: string) {
+  if (isAndroidApp()) {
+    // no downloads there: the system's dialog asks where to save
+    void saveFileAs(name, new TextEncoder().encode(text)).catch((e) => console.error('Could not save the file', e));
+    return;
+  }
   const url = URL.createObjectURL(new Blob([text], { type: 'application/x-chess-pgn' }));
   const a = document.createElement('a');
   a.href = url;
@@ -185,7 +193,7 @@ function MyGames() {
                     {copied === g.id ? t('copiedPgn') : t('copyPgn')}
                   </button>
                   {askDelete !== g.id ? (
-                    <button className="btn ghost small danger" onClick={() => setAskDelete(g.id)} data-testid="game-delete" aria-label={t('delete')} title={t('delete')}>
+                    <button className="btn ghost small danger" onClick={() => setAskDelete(g.id)} data-testid="game-delete" aria-label={t('delete')} {...tip(t('delete'))}>
                       <TrashIcon />
                     </button>
                   ) : (

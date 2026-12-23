@@ -1,3 +1,4 @@
+import type { ChessComSync } from './chessComSync';
 import type { GameSync } from './gameSync';
 import { createContext, useContext } from 'react';
 import type { Catalog } from '../core/catalog';
@@ -13,6 +14,7 @@ import type { Route } from './routes';
 
 export interface AppCtx {
   gameSync: GameSync;
+  chessCom: ChessComSync;
   repos: Repos;
   catalog: Catalog;
   settings: Settings;

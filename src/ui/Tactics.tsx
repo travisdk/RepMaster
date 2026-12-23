@@ -13,9 +13,10 @@ import { Board } from './Board';
 import { ExternalLink, Page } from './components';
 import { BoardBar, useFlip } from './color';
 import { PositionActions } from './PositionActions';
-import { useAsync } from './hooks';
+import { useAsync, useThreeColumns } from './hooks';
 import type { Route } from './routes';
 import { setSoundEnabled, sounds } from './sound';
+import { tipOff } from './tip';
 
 const OPPONENT_MS = 450;
 const REPLY_MS = 380;
@@ -110,17 +111,18 @@ function PuzzlePlayer({
   };
 
   const interactive = useMemo(() => (phase === 'user' ? { color: run.color, onMove: handleMove } : null), [phase, run, handleMove]);
+  const three = useThreeColumns();
   const opening = openingTitle(puzzle.opening);
   const colorWord = t(run.color === 'white' ? 'whiteLc' : 'blackLc');
 
   return (
-    <div className="two-col drill" data-testid="puzzle" data-puzzle-id={puzzle.id}>
+    <div className={`two-col drill${three ? ' three' : ''}`} data-testid="puzzle" data-puzzle-id={puzzle.id}>
       <div className="col-board">
         <div className={`board-frame ${phase === 'done' ? (outcome === 'clean' ? 'ok' : 'bad') : (note?.kind ?? '')}`}>
           <BoardBar color={run.color} flip={flip.button} />
           <Board fen={fen} orientation={flip.orientation} lastMove={lastMove} arrow={arrow} interactive={interactive} nonce={nonce} testId="puzzle-board" />
         </div>
-        {phase === 'done' && <PositionActions fen={fen} />}
+        {!three && phase === 'done' && <PositionActions fen={fen} />}
       </div>
       <div className="col-side">
         {phase !== 'done' ? (
@@ -132,7 +134,7 @@ function PuzzlePlayer({
               </div>
             )}
             <div className="shortcuts">
-              <button className="btn" onClick={showSolution} disabled={phase !== 'user' || !!arrow} data-testid="puzzle-solution">
+              <button className="btn" onClick={showSolution} data-testid="puzzle-solution" {...tipOff(phase !== 'user' || !!arrow, t('tipShowTurn'), t('tipSolution'))}>
                 {t('showSolution')}
               </button>
             </div>
@@ -154,6 +156,12 @@ function PuzzlePlayer({
           </div>
         )}
       </div>
+      {three && (
+        <div className="col-extra">
+          {phase === 'done' && <PositionActions fen={fen} />}
+          <p className="muted small">{t('creditPuzzles')}</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -233,6 +241,7 @@ export function TacticsPage({ route }: { route: Extract<Route, { name: 'tactics'
     [current, repos, settings.retention, level, setSetting, bump],
   );
 
+  const three = useThreeColumns();
   const title = scope ? t('tacticsTitle', { opening: scope.title }) : t('tactics');
   useCloseWhenLeft(state === 'empty' || state === 'exhausted');
   return (
@@ -266,7 +275,7 @@ export function TacticsPage({ route }: { route: Extract<Route, { name: 'tactics'
       {state === 'play' && current && (
         <PuzzlePlayer key={current.id} puzzle={current} kind="new" onResult={onResult} onNext={() => nextPuzzle(level)} nextLabel={t('nextPuzzle')} />
       )}
-      <p className="muted small">{t('creditPuzzles')}</p>
+      {!(three && state === 'play') && <p className="muted small">{t('creditPuzzles')}</p>}
     </Page>
   );
 }

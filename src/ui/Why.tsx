@@ -6,6 +6,8 @@ import { acceptUserMove } from '../data/builtRepertoire';
 import type { Key } from '../i18n';
 import { useApp } from './app';
 import { sounds } from './sound';
+import { Move, Moves, withMoves } from './SanText';
+import { tip } from './tip';
 
 const STEP_MS = 850;
 
@@ -100,7 +102,7 @@ export function WhyPanel({ openingId, nodeId, fenBefore, mine, repertoire, show,
   if (state.kind === 'accepted') {
     return (
       <div className="why" data-testid="why" data-state="accepted" role="status">
-        <p>{t('whyAccepted', { move: mine.san })}</p>
+        <p>{withMoves(t, 'whyAccepted', { move: <Move san={mine.san} /> })}</p>
       </div>
     );
   }
@@ -110,15 +112,18 @@ export function WhyPanel({ openingId, nodeId, fenBefore, mine, repertoire, show,
     <div className="why" data-testid="why" data-state={state.kind === 'done' ? result.verdict : 'playing'}>
       <p className="muted small">{t('whyPlaying')}</p>
       <p className="why-line" data-testid="why-line">
-        <strong>{mine.san}</strong> {line.join(' ')}
+        <strong>
+          <Move san={mine.san} />
+        </strong>{' '}
+        <Moves text={line.join(' ')} />
       </p>
       {state.kind === 'done' &&
         (result.verdict === 'fine' ? (
           <>
             <p className="why-text" data-testid="why-fine">
-              {t('whyFine', { move: repertoire.san })}
+              {withMoves(t, 'whyFine', { move: <Move san={repertoire.san} /> })}
             </p>
-            <p className="muted small">{t('whyAcceptNote', { move: repertoire.san })}</p>
+            <p className="muted small">{withMoves(t, 'whyAcceptNote', { move: <Move san={repertoire.san} /> })}</p>
             <div className="shortcuts">
               <button
                 className="btn primary"
@@ -129,10 +134,10 @@ export function WhyPanel({ openingId, nodeId, fenBefore, mine, repertoire, show,
                   accepted();
                 }}
                 data-testid="why-accept"
-              >
+                {...tip(t('tipWhyAccept'))}>
                 {t('whyAccept')}
               </button>
-              <button className="btn" onClick={close} data-testid="why-keep">
+              <button className="btn" onClick={close} data-testid="why-keep" {...tip(t('tipWhyKeep'))}>
                 {t('whyKeep')}
               </button>
             </div>

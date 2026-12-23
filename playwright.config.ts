@@ -15,7 +15,7 @@ export default defineConfig({
     // streams or other browser APIs run here too (see CLAUDE.md).
     // retries: Playwright's WebKit sometimes hangs while opening an empty tab, before any app or test code runs (see
     // docs/known-issues.md). A test that only passes on the second attempt is reported as "flaky", so it stays visible.
-    { name: 'webkit', retries: 1, use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 860 } }, testMatch: /(importCollection|fileImport|topbar|keepPages|learnActions|learnTree|branchTrain|focusTree|repertoireTree|sound|drillComments)\.spec\.ts/ },
+    { name: 'webkit', retries: 1, use: { ...devices['Desktop Safari'], viewport: { width: 1280, height: 860 } }, testMatch: /(importCollection|fileImport|topbar|keepPages|learnActions|learnTree|branchTrain|focusTree|repertoireTree|sound|drillComments|treeMenu|contextMenu)\.spec\.ts/ },
   ],
   webServer: { command: 'pnpm dev', url: 'http://127.0.0.1:1420', reuseExistingServer: true, timeout: 60_000, env: { REPMASTER_QUIET: '1' } },
 });

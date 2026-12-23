@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { castlingRights, explainMove, materialBalance, materialReason } from '../../src/core/whyBad';
+import { materialBalance } from '../../src/core/material';
+import { castlingRights, explainMove, materialReason } from '../../src/core/whyBad';
 import { playUci } from '../../src/core/engine';
 import { MockEngine, epd } from './mockEngine';
 

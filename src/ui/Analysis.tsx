@@ -9,8 +9,7 @@ import { reviewGame } from '../core/gameReview';
 import type { MoveKind, ReviewEntry } from '../core/gameReview';
 import { mergeLine } from '../core/mergeLine';
 import { pairMoves } from '../core/moveRows';
-import { SanText } from './SanText';
-import { moverOf } from '../core/figurines';
+import { SanText, Move, Moves, withMoves } from './SanText';
 import { MoveList, useBoardHeight } from './MoveList';
 import { playUci } from '../core/engine';
 import type { Color } from '../core/types';
@@ -23,13 +22,14 @@ import { Page, TrashIcon, YouAreIn } from './components';
 import { EvalBarView } from './EvalBar';
 import { ExplorerSection } from './Group';
 import { AboutPosition } from './AboutPosition';
-import { useAsync, useKeys } from './hooks';
+import { useAsync, useKeys, useThreeColumns } from './hooks';
 import { useLiveAnalysis } from './live';
 import { OpeningCheckPanel } from './OpeningCheckPanel';
 import { PositionActions } from './PositionActions';
 import { OwnGamesHere } from './OwnGames';
 import type { Route } from './routes';
 import { sounds } from './sound';
+import { tip, tipOff } from './tip';
 
 type AnalysisRoute = Extract<Route, { name: 'analysis' }>;
 
@@ -71,6 +71,7 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
   const [target, setTarget] = useState<string>('');
   const [added, setAdded] = useState<{ id: number; name: string; count: number } | undefined>();
   const flip = useFlip(route.review ?? 'white');
+  const three = useThreeColumns();
   const colRef = useRef<HTMLDivElement>(null);
   const boardH = useBoardHeight(colRef);
 
@@ -192,7 +193,7 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
         data-kind={e?.kind ?? ''}
         data-current={id === cur ? 'true' : undefined}
       >
-        <SanText san={n.san} notation={settings.moveNotation} by={moverOf(n.fen)} />
+        <SanText san={n.san} notation={settings.moveNotation} />
         {e && mine(e) && MARK[e.kind] && <span className="mark">{MARK[e.kind]}</span>}
       </button>
     );
@@ -302,9 +303,17 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
     }
   }, [node.san]);
 
+  // what is known about the position: beside the board, or in a column of its own on a wide window
+  const position = (
+    <>
+      <ExplorerSection fen={fen} />
+      <AboutPosition fen={fen} />
+    </>
+  );
+
   return (
     <Page title={t('analysisTitle')} subtitle={t('analysisSub')}>
-      <div className="two-col analysis">
+      <div className={`two-col analysis${three ? ' three' : ''}`}>
         <div className="col-board" ref={colRef}>
           {route.review ? <BoardBar color={route.review} flip={flip.button} /> : <div className="board-bar">{flip.button}</div>}
           <div className="board-with-eval">
@@ -320,8 +329,7 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
             />
           </div>
           <YouAreIn fens={fensTo(tree, cur)} />
-          <AboutPosition fen={fen} />
-          <ExplorerSection fen={fen} />
+          {!three && position}
         </div>
         <div className="col-side">
           <section className="engine-panel" aria-labelledby="eng-h" data-testid="engine-panel">
@@ -350,10 +358,13 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
                     const sans = playLineSans(fen, l.pv.slice(0, 6));
                     return (
                       <li key={l.rank}>
-                        <button className="engine-line" onClick={() => playLine(l.pv)} data-testid="engine-line" data-move={l.move} title={t('playLineHint')}>
+                        <button className="engine-line" onClick={() => playLine(l.pv)} data-testid="engine-line" data-move={l.move} {...tip(t('playLineHint'))}>
                           <span className="line-eval">{numbers ? scoreNumber(fen, l.score) : evalShort(d, t)}</span>
                           <span className="line-moves">
-                            <b>{sans[0]}</b> {sans.slice(1).join(' ')}
+                            <b>
+                              <Move san={sans[0] ?? ''} />
+                            </b>{' '}
+                            <Moves text={sans.slice(1).join(' ')} />
                           </span>
                         </button>
                       </li>
@@ -393,9 +404,14 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
                       <li key={e.index}>
                         <button className="link-button" onClick={() => goTo(tree.nodes[mainIds[e.index]!]!.parent!)} data-testid="issue" data-kind={e.kind}>
                           {Math.floor(e.index / 2) + 1}
-                          {e.by === 'white' ? '.' : '...'} {e.san}
+                          {e.by === 'white' ? '.' : '...'} <Move san={e.san} />
                           {MARK[e.kind]} — {t(KIND_KEY[e.kind])}
-                          {e.best ? ` · ${t('betterWas', { move: e.best })}` : ''}
+                          {e.best && (
+                            <>
+                              {' · '}
+                              {withMoves(t, 'betterWas', { move: <Move san={e.best} /> })}
+                            </>
+                          )}
                         </button>
                       </li>
                     ))}
@@ -408,34 +424,34 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
 
           <section aria-labelledby="mv-h">
             <h2 id="mv-h">{t('moves')}</h2>
-            <MoveList testId="move-list" label={t('moves')} height={boardH} rows={moveRows} empty={<span className="muted">{t('noMovesYet')}</span>} />
+            <MoveList testId="move-list" label={t('moves')} height={three && boardH !== undefined ? Math.min(boardH, 420) : boardH} rows={moveRows} empty={<span className="muted">{t('noMovesYet')}</span>} />
             <div className="row-actions">
               <button className="btn ghost small" onClick={() => go({ name: 'masters', fen: node.fen })} data-testid="an-masters">
                 {t('mastersHere')}
               </button>
-              <button className="btn ghost small" onClick={() => goTo(parentId)} disabled={cur === 0} data-testid="an-back" aria-label={t('back')}>
+              <button className="btn ghost small" onClick={() => goTo(parentId)} data-testid="an-back" aria-label={t('back')} {...tipOff(cur === 0, t('tipAtStart'), `${t('tipMoveBack')} (←)`)}>
                 ← <kbd>←</kbd>
               </button>
-              <button className="btn ghost small" onClick={() => node.children[0] !== undefined && goTo(node.children[0])} disabled={!node.children.length} data-testid="an-forward" aria-label={t('forward')}>
+              <button className="btn ghost small" onClick={() => node.children[0] !== undefined && goTo(node.children[0])} data-testid="an-forward" aria-label={t('forward')} {...tipOff(!node.children.length, t('tipNoNext'), `${t('tipMoveForward')} (→)`)}>
                 → <kbd>→</kbd>
               </button>
-              <button className="btn ghost small" onClick={() => go1(withCur(deleteNode(tree, cur)))} disabled={cur === 0} data-testid="delete-move" aria-label={t('deleteMove')} title={t('deleteMove')}>
+              <button className="btn ghost small" onClick={() => go1(withCur(deleteNode(tree, cur)))} data-testid="delete-move" aria-label={t('deleteMove')} {...tipOff(cur === 0, t('tipPickMove'), `${t('tipDeleteMove')} (Delete)`)}>
                 <TrashIcon />
               </button>
-              <button className="btn ghost small" onClick={() => go1({ tree: promoteToMain(tree, cur), cur })} disabled={cur === 0 || isMainLine(tree, cur)} data-testid="make-main">
+              <button className="btn ghost small" onClick={() => go1({ tree: promoteToMain(tree, cur), cur })} data-testid="make-main" {...tipOff(cur === 0 || isMainLine(tree, cur), cur === 0 ? t('tipPickMove') : t('tipIsMain'), t('tipMakeMain'))}>
                 {t('makeMain')}
               </button>
             </div>
           </section>
 
-          <OwnGamesHere fen={fen} />
+          {!three && <OwnGamesHere fen={fen} />}
 
           <section className="an-actions" aria-label={t('analysisActions')}>
             <div className="row-actions">
               <button className="btn ghost" onClick={() => setPanel(panel === 'new' ? 'none' : 'new')} data-testid="new-position">
                 {t('newPosition')}
               </button>
-              <button className="btn ghost" onClick={() => void copy(fen, 'copiedFen')} data-testid="copy-fen">
+              <button className="btn ghost" onClick={() => void copy(fen, 'copiedFen')} data-testid="copy-fen" {...tip(t('tipCopyFen'))}>
                 {t('copyFen')}
               </button>
               <button className="btn ghost" onClick={() => void copy(treeToPgn(tree), 'copiedPgn')} data-testid="copy-pgn">
@@ -450,11 +466,9 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
               {tree.startFen === START_FEN && (
                 <button
                   className="btn ghost"
-                  disabled={cur === 0}
-                  title={t('buildFromHereHint')}
                   onClick={() => go({ name: 'build', ucis: ucis.slice(), color: flip.orientation })}
                   data-testid="build-from-here"
-                >
+                  {...tipOff(cur === 0, t('tipBuildNeedsMove'), t('buildFromHereHint'))}>
                   {t('buildFromHere')}
                 </button>
               )}
@@ -470,7 +484,7 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
                 <textarea id="new-input" rows={4} value={newText} onChange={(e) => setNewText(e.target.value)} data-testid="new-input" spellCheck={false} />
                 {newError && <p className="error-text" role="alert" data-testid="new-error">{newError}</p>}
                 <div className="row-actions">
-                  <button className="btn primary" onClick={loadNew} disabled={!newText.trim()} data-testid="new-load">{t('newLoad')}</button>
+                  <button className="btn primary" onClick={loadNew} data-testid="new-load" {...tipOff(!newText.trim(), t('tipPasteFirst'))}>{t('newLoad')}</button>
                   <button className="btn ghost" onClick={() => { go1({ tree: newTree(), cur: 0 }); setPanel('none'); setSavedId(undefined); }} data-testid="new-start">{t('newStart')}</button>
                 </div>
               </div>
@@ -499,7 +513,7 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
                         </option>
                       ))}
                     </select>
-                    <button className="btn ghost" onClick={() => void addToExisting()} disabled={!target || ucis.length === 0} data-testid="rep-add">
+                    <button className="btn ghost" onClick={() => void addToExisting()} data-testid="rep-add" {...tipOff(!target || ucis.length === 0, !target ? t('tipPickOpening') : t('tipBuildNeedsMove'))}>
                       {t('repAddButton')}
                     </button>
                   </>
@@ -528,7 +542,7 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
                       {a.name}
                     </button>
                     <span className="muted small"> {new Date(a.updatedAt).toLocaleDateString()}</span>{' '}
-                    <button className="link-button danger" onClick={() => void repos.analyses.remove(a.id).then(bump)} aria-label={t('deleteNamed', { name: a.name })} title={t('deleteNamed', { name: a.name })} data-testid="saved-delete">
+                    <button className="link-button danger" onClick={() => void repos.analyses.remove(a.id).then(bump)} aria-label={t('deleteNamed', { name: a.name })} data-testid="saved-delete" {...tip(t('deleteNamed', { name: a.name }))}>
                       <TrashIcon />
                     </button>
                   </li>
@@ -537,6 +551,12 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
             )}
           </section>
         </div>
+        {three && (
+          <div className="col-extra">
+            {position}
+            <OwnGamesHere fen={fen} />
+          </div>
+        )}
       </div>
     </Page>
   );

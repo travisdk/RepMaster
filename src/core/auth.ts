@@ -81,7 +81,8 @@ export interface CallbackResult {
 }
 /** The desktop side of the redirect: a temporary loopback server. */
 export interface Loopback {
-  prepare(): Promise<number>;
+  /** Gets ready for the answer: a port of 127.0.0.1 on the desktop, or the whole redirect address (Android). */
+  prepare(): Promise<number | string>;
   /** Rejects with Error('timeout') or Error('cancelled'). */
   wait(timeoutSeconds: number, lang: string): Promise<CallbackResult>;
   cancel(): Promise<void>;
@@ -207,7 +208,8 @@ export class LichessAuth {
     try {
       const pkce = await generatePkce(this.d.random);
       const state = randomState(this.d.random);
-      const redirect = redirectUri(await lb.prepare());
+      const prepared = await lb.prepare();
+      const redirect = typeof prepared === 'string' ? prepared : redirectUri(prepared);
       const waiting = lb.wait(this.d.timeoutSeconds ?? LOGIN_TIMEOUT_S, this.d.lang?.() ?? 'en');
       waiting.catch(() => undefined); // handled below; avoids an unhandled rejection if opening fails first
       await this.d.openUrl(buildAuthorizeUrl({ redirectUri: redirect, challenge: pkce.challenge, state }));

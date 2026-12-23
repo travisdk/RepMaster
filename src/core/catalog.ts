@@ -1,9 +1,9 @@
 import { Chess } from 'chessops/chess';
 import { makeFen } from 'chessops/fen';
-import { parseSan } from 'chessops/san';
+import { makeSan, parseSan } from 'chessops/san';
 import type { Position } from 'chessops/chess';
 import type { CatalogOpening } from './types';
-import { START_FEN } from './chessutil';
+import { START_FEN, positionFromFen } from './chessutil';
 import { epdOf } from './text';
 
 export interface RawOpening {
@@ -218,16 +218,47 @@ export function recognizeAlong(catalog: Catalog, fens: readonly string[]): Catal
 export type WhereAmI =
   /** No move played yet, from the standard start position. */
   | { kind: 'start' }
-  /** The deepest opening the catalog knows along the line; `outOfBook` when the line has gone on beyond it. */
-  | { kind: 'known'; opening: CatalogOpening; outOfBook: boolean }
+  /**
+   * The deepest opening the catalog knows along the line. `earlier`: the name belongs to a position before the one
+   * reached, and `after` is the move that led to it (absent when the line starts in that position).
+   */
+  | { kind: 'known'; opening: CatalogOpening; earlier: boolean; after?: NamedMove }
   /** No position along the line is in the catalog. */
   | { kind: 'none' };
+
+/** A move with its number as written in notation: "2." for White, "2..." for Black. */
+export interface NamedMove {
+  number: string;
+  san: string;
+  by: 'white' | 'black';
+}
+
+/** The legal move that leads from one position to the other. */
+function moveBetween(before: string, after: string): NamedMove | undefined {
+  const pos = positionFromFen(before);
+  const target = epdOf(after);
+  for (const [from, dests] of pos.allDests()) {
+    for (const to of dests) {
+      const promotes = pos.board.get(from)?.role === 'pawn' && (to >> 3 === 0 || to >> 3 === 7);
+      for (const promotion of promotes ? (['queen', 'rook', 'bishop', 'knight'] as const) : [undefined]) {
+        const move = { from, to, promotion };
+        const next = pos.clone();
+        next.play(move);
+        if (epdOf(makeFen(next.toSetup())) !== target) continue;
+        return { number: `${pos.fullmoves}${pos.turn === 'white' ? '.' : '...'}`, san: makeSan(pos, move), by: pos.turn };
+      }
+    }
+  }
+  return undefined;
+}
 
 export function whereAmI(catalog: Catalog, fens: readonly string[]): WhereAmI {
   if (fens.length <= 1 && (fens.length === 0 || epdOf(fens[0]!) === epdOf(START_FEN))) return { kind: 'start' };
   for (let i = fens.length - 1; i >= 0; i--) {
     const opening = recognize(catalog, fens[i]!);
-    if (opening) return { kind: 'known', opening, outOfBook: i < fens.length - 1 };
+    if (!opening) continue;
+    const earlier = i < fens.length - 1;
+    return { kind: 'known', opening, earlier, after: earlier && i > 0 ? moveBetween(fens[i - 1]!, fens[i]!) : undefined };
   }
   return { kind: 'none' };
 }

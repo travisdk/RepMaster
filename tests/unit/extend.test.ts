@@ -307,6 +307,6 @@ describe('numbers in texts', () => {
     expect(da('gapsSearching', { n: 1 })).toBe('Leder … 1 stilling undersøgt');
   });
   it('is not confused by a "b" that is not a count', () => {
-    expect(en('outcomeLabel', { w: 40, d: 20, b: 1 })).toBe('White wins 40%, draws 20%, Black wins 1%');
+    expect(en('outcomeSentence', { move: 'e4', p: 1, w: 79, d: 20, b: 1 })).toBe('e4: played in 1 % of games. White wins 79 %, draws 20 %, Black wins 1 %.');
   });
 });

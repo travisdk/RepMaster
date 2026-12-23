@@ -75,6 +75,11 @@ export interface BuildParams {
    * is legal and does not lose more than MAX_ENGINE_LOSS_CP; otherwise the move is chosen the usual way.
    */
   prefixDeviations?: boolean;
+  /**
+   * With `prefixDeviations`: also answer the opponent's other very first moves (1.e4 beside 1.d4). They are different
+   * openings, so this is asked for on its own and is off otherwise.
+   */
+  otherFirstMoves?: boolean;
   /** Share of the games to answer in each position: 0.7, 0.85 or 0.95. */
   coverage: number;
   ratings: number[];
@@ -189,7 +194,8 @@ export class RepertoireBuilder {
       if (!mv) throw new Error(`The opening line is not playable: ${san}`);
       const byUser = turnOf(parent.fen) === p.color;
       let prob = 1;
-      if (p.prefixDeviations && !byUser) {
+      const firstMove = i === 0 && positionKey(parent.fen) === positionKey(STANDARD_START);
+      if (p.prefixDeviations && !byUser && (!firstMove || p.otherFirstMoves)) {
         // the chance that the opponent plays the move of the line, and the other moves to cover here
         this.checkCancelled();
         const res = await this.deps.explorer.query({ source: 'lichess', fen: parent.fen, ratings: p.ratings, speeds: p.speeds ?? DEFAULT_SPEEDS });

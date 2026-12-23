@@ -1,4 +1,5 @@
 import type { Catalog } from './catalog';
+import { collectionName } from './gameSource';
 import type { ImportStore } from './libraryImport';
 import { LIBRARY_CHUNK, summarizeGame } from './masters';
 import { LichessError } from './lichess';
@@ -33,8 +34,8 @@ export interface LichessSyncState {
 
 export interface LichessGameStore extends ImportStore {
   imports(): Promise<{ id: number }[]>;
-  knownLichessIds(importId: number, ids: string[]): Promise<Set<string>>;
-  addLichessIds(importId: number, ids: string[]): Promise<void>;
+  knownGameIds(importId: number, ids: string[]): Promise<Set<string>>;
+  addGameIds(importId: number, ids: string[]): Promise<void>;
 }
 
 export interface LichessGame {
@@ -64,7 +65,7 @@ export function parseGameLines(text: string): LichessGame[] {
 /** The user removed the collection: that means they no longer want it. */
 export class SyncCollectionRemoved extends Error {
   constructor() {
-    super('The collection of Lichess games was removed');
+    super('The collection of fetched games was removed');
   }
 }
 
@@ -93,7 +94,7 @@ export async function syncLichessGames(o: LichessSyncOptions): Promise<number> {
   let state = o.state && o.state.username === o.username && (await exists(o.state.importId)) ? o.state : undefined;
   if (!state) {
     // finished at once: what has been fetched is searchable, and an app closed half way keeps it
-    const importId = await o.store.startImport(`Lichess: ${o.username}`, now());
+    const importId = await o.store.startImport(collectionName('Lichess', o.username), now());
     await o.store.finishImport(importId);
     state = { username: o.username, importId };
     await o.saveState(state);
@@ -119,7 +120,7 @@ export async function syncLichessGames(o: LichessSyncOptions): Promise<number> {
     // oldest first, so the newest games get the highest numbers and are listed first
     games.sort((a, b) => a.createdAt - b.createdAt);
 
-    const known = await o.store.knownLichessIds(importId, games.map((g) => g.id));
+    const known = await o.store.knownGameIds(importId, games.map((g) => g.id));
     const fresh = games.filter((g) => !known.has(g.id));
     for (let at = 0; at < fresh.length; at += LIBRARY_CHUNK) {
       const part = fresh.slice(at, at + LIBRARY_CHUNK);
@@ -129,7 +130,7 @@ export async function syncLichessGames(o: LichessSyncOptions): Promise<number> {
         if (s) rows.push({ pgn: g.pgn, white: s.white, black: s.black, year: s.year, result: s.result, opening: s.opening, eco: s.eco, positions: s.positions });
       }
       if (rows.length) await o.store.addGames(importId, rows);
-      await o.store.addLichessIds(importId, part.map((g) => g.id));
+      await o.store.addGameIds(importId, part.map((g) => g.id));
       added += rows.length;
       o.onProgress?.(added);
       await sleep(0);

@@ -10,6 +10,7 @@ import { useApp } from './app';
 import { MiniBoard } from './components';
 import { isLowCoverage, useCoverageJob } from './extendUi';
 import { useAsync } from './hooks';
+import { tip } from './tip';
 
 interface CatalogCard {
   title: string;
@@ -168,7 +169,7 @@ export function Home() {
               {practice ? t('practiseAnyway') : t('trainNow')}
             </button>
             {plan.done && plan.extraNew > 0 && (
-              <button className="btn" onClick={() => go({ name: 'drill', free: true })} data-testid="continue-anyway">
+              <button className="btn" onClick={() => go({ name: 'drill', free: true })} data-testid="continue-anyway" {...tip(t('tipContinue'))}>
                 {t('planContinue', { n: plan.extraNew })}
               </button>
             )}

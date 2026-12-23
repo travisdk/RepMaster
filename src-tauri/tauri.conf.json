@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "RepMaster", "width": 1180, "height": 800, "minWidth": 900, "minHeight": 640, "fullscreen": true }
+      { "title": "RepMaster", "width": 1180, "height": 800, "minWidth": 900, "minHeight": 640, "decorations": true, "maximized": true }
     ],
     "security": {
       "csp": null

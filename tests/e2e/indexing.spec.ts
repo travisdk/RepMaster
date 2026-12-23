@@ -49,33 +49,75 @@ test('a rate limit is waited out and indexing carries on in the same session', a
   expect(mocks.requests.filter((u) => u.startsWith('GET') && u.includes('AAAAAAAA.pgn')).length).toBeGreaterThanOrEqual(4); // 3 x 429, then the real one
 });
 
-test('explorer: bars are filled in proportion to the move, split into white / draw / black', async ({ page }) => {
-  await openFamily(page, { explorer: 'ok', requests: [] }, 'Caro-Kann Defense');
-  const bars = page.getByTestId('outcome-bar');
-  await expect(bars).toHaveCount(2);
-  const [top, second] = await Promise.all([bars.nth(0).boundingBox(), bars.nth(1).boundingBox()]);
-  expect(top!.width).toBeGreaterThan(60);
-  expect(second!.width / top!.width).toBeCloseTo(330 / 500, 1); // 330 of 500 games
-  // e5: 300 white / 50 draws / 150 black -> 60 / 10 / 30 % of the bar
-  const seg = async (cls: string) => (await bars.nth(0).locator(`.seg.${cls}`).boundingBox())!.width / top!.width;
-  expect(await seg('w')).toBeCloseTo(0.6, 1);
-  expect(await seg('d')).toBeCloseTo(0.1, 1);
-  expect(await seg('b')).toBeCloseTo(0.3, 1);
-  await expect(bars.nth(0)).toHaveAttribute('aria-label', 'White wins 60%, draws 10%, Black wins 30%');
+/**
+ * Four moves with very different numbers of games. Nf3 is rare (4 %) and has few draws (5 %): its draw segment has no
+ * room for a number.
+ */
+const PLAYED = JSON.stringify({
+  white: 14_000,
+  draws: 2000,
+  black: 9000,
+  moves: [
+    { san: 'e5', uci: 'e4e5', white: 8850, draws: 1475, black: 4425 },
+    { san: 'd4', uci: 'd2d4', white: 3600, draws: 600, black: 1800 },
+    { san: 'Nc3', uci: 'b1c3', white: 1375, draws: 250, black: 875 },
+    { san: 'Nf3', uci: 'g1f3', white: 510, draws: 50, black: 440 },
+  ],
 });
 
-for (const scheme of ['light', 'dark'] as const) {
-  test(`explorer bars are readable in the ${scheme} theme`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme });
-    await openFamily(page, { explorer: 'ok', requests: [] }, 'Caro-Kann Defense');
-    const bar = page.getByTestId('outcome-bar').first();
-    await expect(bar).toBeVisible();
-    const colors = await bar.evaluate((el) => {
-      const bg = (c: string) => getComputedStyle(el.querySelector(`.seg.${c}`)!).backgroundColor;
-      return { w: bg('w'), d: bg('d'), b: bg('b'), outline: getComputedStyle(el).outlineStyle };
-    });
-    expect(new Set([colors.w, colors.d, colors.b]).size).toBe(3); // three clearly different fills
-    expect(colors.outline).toBe('solid'); // an edge, so the white part never disappears into a light page
-    await page.screenshot({ path: `test-results/explorer-bars-${scheme}.png`, clip: (await bar.boundingBox())! });
+/** The list on a catalog opening's page, with these moves, in this theme. */
+async function openPlayed(page: Page, theme: 'light' | 'dark') {
+  await mockNetwork(page, { explorer: 'ok', requests: [] });
+  await page.route('**/explorer.lichess.ovh/**', (r) => r.fulfill({ status: 200, body: PLAYED, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' } }));
+  await page.goto('/');
+  if (theme === 'dark') {
+    await page.getByTestId('nav-settings').click();
+    await page.getByTestId('look-dark').click();
+    await page.getByTestId('nav-home').click();
+  }
+  await page.getByTestId('featured').getByText('Caro-Kann Defense', { exact: true }).click();
+  await expect(page.getByTestId('outcome-bar')).toHaveCount(4);
+}
+
+test('what is played here: every bar has the full width, a narrow segment has no number, the tooltip has all three', async ({ page }) => {
+  await openPlayed(page, 'light');
+  const bars = page.getByTestId('outcome-bar');
+  const widths = await bars.evaluateAll((all) => all.map((b) => b.getBoundingClientRect().width));
+  expect(widths[0]).toBeGreaterThan(150);
+  for (const width of widths) expect(width).toBeCloseTo(widths[0]!, 0);
+
+  // Nf3: 4 % of the games, 51 / 5 / 44
+  const rare = page.getByTestId('explorer').locator('tr').filter({ has: page.locator('th', { hasText: 'Nf3' }) });
+  await expect(rare.locator('.share')).toHaveText('4%1k');
+  await expect(rare.locator('.seg.w')).toHaveText('51%');
+  await expect(rare.locator('.seg.d')).toHaveText('');
+  await expect(rare.locator('.seg.b')).toHaveText('44%');
+  const share = async (side: string) => (await rare.locator(`.seg.${side}`).boundingBox())!.width / widths[3]!;
+  expect(await share('w')).toBeCloseTo(0.51, 1);
+  expect(await share('d')).toBeCloseTo(0.05, 1);
+  const sentence = 'Nf3: played in 4 % of games. White wins 51 %, draws 5 %, Black wins 44 %.';
+  await expect(rare).toHaveAttribute('title', `${sentence} Games: 1,000.`);
+  await expect(rare.locator('.sr-only')).toHaveText(sentence);
+  // no number is cut off or runs into its neighbour
+  expect(await page.locator('.outcome-bar .seg').evaluateAll((all) => all.filter((s) => s.scrollWidth > s.clientWidth && s.textContent).length)).toBe(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`what is played here in the ${theme} theme: three clearly different segments`, async ({ page }) => {
+    await openPlayed(page, theme);
+    const colors = await page
+      .getByTestId('outcome-bar')
+      .first()
+      .evaluate((el) => {
+        const bg = (c: string) => getComputedStyle(el.querySelector(`.seg.${c}`)!).backgroundColor;
+        return { w: bg('w'), d: bg('d'), b: bg('b'), outline: getComputedStyle(el).outlineStyle };
+      });
+    expect(new Set([colors.w, colors.d, colors.b]).size).toBe(3);
+    expect(colors.outline).toBe('solid'); // an edge, so no end disappears into the page
+    for (const size of [{ width: 1920, height: 1080 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(size);
+      await page.getByTestId('explorer').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `docs/screenshots/91-played-here-${theme}-${size.width}.png` });
+    }
   });
 }

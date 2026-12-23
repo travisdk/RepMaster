@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getGroup, groupOfOpening, isUnder, pathOf, recognizeAlong, suggestColor } from '../core/catalog';
+import { getGroup, groupOfOpening, pathOf, recognizeAlong, suggestColor } from '../core/catalog';
 import type { CatalogGroup } from '../core/catalog';
 import { Cancelled } from '../core/explorer';
 import { COVERAGES, DEFAULT_SPEEDS, LEVELS, levelOf } from '../core/levels';
@@ -20,7 +20,6 @@ import type { ClashChoice } from '../data/importer';
 import { treePositionKeys, uniqueOpeningName } from '../core/sameOpening';
 import { mergeTree } from '../core/mergeLine';
 import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
-import type { StoredChapter, UserOpeningRow } from '../data/repositories';
 import { loadWikiIndex } from '../data/wikibooks';
 import type { Key } from '../i18n';
 import { useApp } from './app';
@@ -29,10 +28,14 @@ import { Page, ProgressBar, TrashIcon } from './components';
 import { OwnStart, suggestedName } from './OwnStart';
 import { ownLine, ownLineText } from '../core/ownLine';
 import { MoveTree } from './MoveTree';
+import { StartStep } from './StartStep';
+import type { Base } from './StartStep';
 import { ColorPicker } from './color';
-import { useAsync } from './hooks';
+import { NameWarning } from './nameNotice';
 import { LEVEL_KEY } from './levelText';
 import { SOURCE_KEY } from './sourceText';
+import { Moves, withMoves } from './SanText';
+import { tip, tipOff } from './tip';
 
 const STEPS = 4;
 export const COVERAGE_KEY: Record<CoverageId, { name: Key; hint: Key }> = {
@@ -42,7 +45,6 @@ export const COVERAGE_KEY: Record<CoverageId, { name: Key; hint: Key }> = {
 };
 const SPEED_KEY: Record<string, Key> = { blitz: 'speedBlitz', rapid: 'speedRapid', classical: 'speedClassical' };
 
-type Base = { kind: 'chapter'; chapter: StoredChapter } | { kind: 'opening'; row: UserOpeningRow };
 type Phase = 'steps' | 'running' | 'preview' | 'cancelled' | 'empty' | 'error' | 'duplicate' | 'merged';
 
 /** An opening the user already has that this build is the same as, and what the user chose for it. */
@@ -81,8 +83,12 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
   const [ownName, setOwnName] = useState<string | undefined>();
   /** Cover the opponent's other replies along the user's own first moves. */
   const [deviations, setDeviations] = useState(true);
+  /** Black only: also answer White's other first moves, which are openings of their own. */
+  const [otherFirst, setOtherFirst] = useState(false);
   const [speeds, setSpeeds] = useState<string[]>(DEFAULT_SPEEDS);
   const [base, setBase] = useState<Base | undefined>();
+  /** A chapter is open beside the list: the step takes the window's width. */
+  const [looking, setLooking] = useState(false);
   const [phase, setPhase] = useState<Phase>('steps');
   const [progress, setProgress] = useState({ done: 0, pending: 0 });
   const [waiting, setWaiting] = useState(false);
@@ -203,6 +209,7 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
         startFen: start.fen,
         prefix: start.moves,
         prefixDeviations: ownMode && deviations,
+        otherFirstMoves: otherFirst,
         coverage: COVERAGES.find((c) => c.id === coverage)!.share,
         ratings: level.ratings,
         speeds,
@@ -391,8 +398,9 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
             <span>{t('previewName')}</span>
             <input type="text" value={name} onChange={(e) => setName(e.target.value)} data-testid="build-name" />
           </label>
+          <NameWarning tree={tree} name={name} onUse={setName} />
           <div className="preview-bar" role="group" aria-label={t('previewBar')} data-testid="build-bar">
-            <button className="btn primary huge" disabled={busy || moves === 0} onClick={() => void save()} data-testid="build-save">
+            <button className="btn primary huge" onClick={() => void save()} data-testid="build-save" {...tipOff(busy || moves === 0, busy ? t('tipWait') : t('tipNothingToSave'))}>
               {t('previewSave')}
             </button>
             <button className="btn ghost" onClick={() => setPhase('steps')} data-testid="build-back-preview">
@@ -466,12 +474,35 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
           <small className="muted block">{t('buildDeviationsHint')}</small>
         </label>
       )}
+      {ownMode && deviations && color === 'black' && own.sans.length > 0 && (
+        <label className="check deviations">
+          <input type="checkbox" checked={otherFirst} onChange={(e) => setOtherFirst(e.target.checked)} data-testid="other-first" />{' '}
+          <strong>{withMoves(t, 'buildOtherFirst', { move: <Moves text={`1.${own.sans[0]!}`} /> })}</strong>
+          <small className="muted block">{t('buildOtherFirstHint')}</small>
+        </label>
+      )}
     </>
   );
 
   return (
     <Page title={t('buildTitle')} subtitle={t('buildStep', { a: step, b: STEPS })}>
-      <div className={`panel build-step ${step === 1 && ownMode ? 'wide' : 'narrow'}`} data-testid="build-guide" data-step={step}>
+      <div className={`panel build-step ${(step === 1 && ownMode) || (step === STEPS && looking) ? 'wide' : 'narrow'}`} data-testid="build-guide" data-step={step}>
+        <div className="preview-bar step-bar" data-testid="build-actions">
+          {step > 1 && (
+            <button className="btn" onClick={() => setStep(step - 1)} data-testid="build-prev">
+              {t('buildBack')}
+            </button>
+          )}
+          {step < STEPS ? (
+            <button className="btn primary" onClick={() => setStep(step + 1)} data-testid="build-next" {...tipOff(step === 1 && !start, t('tipPickOpening'))}>
+              {t('buildNext')}
+            </button>
+          ) : (
+            <button className="btn primary huge" onClick={() => void run()} data-testid="build-go" {...tipOff(!signedIn || !start, !start ? t('tipPickOpening') : t('tipSignIn'))}>
+              {t('buildGo')}
+            </button>
+          )}
+        </div>
         {step === 1 && ownMode && (
           <>
             <OwnStart ucis={ownUcis} onUcis={setOwnUcis} color={color} onColor={setColor} name={ownName} onName={setOwnName} />
@@ -493,7 +524,7 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
                 <span className="muted">{t('buildChosenOpening')}: </span>
                 <strong>{group.title}</strong>{' '}
                 {!initialPath && (
-                  <button className="link-button" onClick={() => setPath(undefined)}>
+                  <button className="link-button" onClick={() => setPath(undefined)} aria-label={t('tipOtherOpening')} {...tip(t('tipOtherOpening'))}>
                     ×
                   </button>
                 )}
@@ -521,7 +552,7 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
             )}
             <div className="own-choice">
               <p className="muted">{t('buildOwnHint')}</p>
-              <button className="btn" onClick={() => setOwnMode(true)} data-testid="build-own">
+              <button className="btn" onClick={() => setOwnMode(true)} data-testid="build-own" {...tip(t('tipBuildOwn'))}>
                 {t('buildOwn')}
               </button>
             </div>
@@ -530,7 +561,7 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
         )}
         {step === 2 && levelStep}
         {step === 3 && coverageStep}
-        {step === 4 && <StartStep path={start?.path ?? []} color={color} base={base} onChange={setBase} />}
+        {step === 4 && start && <StartStep start={{ fen: start.fen, moves: start.moves, path: start.path, own: ownMode }} color={color} base={base} onChange={setBase} onPreview={setLooking} />}
 
         {!signedIn && step === STEPS && (
           <div className="login-card" data-testid="build-login">
@@ -545,65 +576,8 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
           </div>
         )}
 
-        <p className="actions">
-          {step > 1 && (
-            <button className="btn" onClick={() => setStep(step - 1)} data-testid="build-prev">
-              {t('buildBack')}
-            </button>
-          )}
-          {step < STEPS ? (
-            <button className="btn primary" disabled={step === 1 && !start} onClick={() => setStep(step + 1)} data-testid="build-next">
-              {t('buildNext')}
-            </button>
-          ) : (
-            <button className="btn primary huge" disabled={!signedIn || !start} onClick={() => void run()} data-testid="build-go">
-              {t('buildGo')}
-            </button>
-          )}
-        </p>
       </div>
     </Page>
-  );
-}
-
-// ---------------------------------------------------------------- step 4: starting point
-
-function StartStep({ path, color, base, onChange }: { path: string[]; color: Color; base?: Base; onChange: (b: Base | undefined) => void }) {
-  const { catalog, repos, t } = useApp();
-  const { data } = useAsync(async () => {
-    const ids = catalog.openings.filter((o) => isUnder(pathOf(o), path)).map((o) => o.id);
-    const chapters = path.length === 0 ? [] : (await repos.studies.chaptersForOpenings(ids, 30)).filter((c) => !c.orientation || c.orientation === color);
-    const mine = (await repos.openings.list()).filter((r) => r.color === color && r.sourceKind !== 'built');
-    return { chapters, mine };
-  }, [path.join('|'), color]);
-  const none = !base;
-  return (
-    <>
-      <h2>{t('buildStepStart')}</h2>
-      <p className="muted">{t('buildStartHint')}</p>
-      <div className="choice-list" role="radiogroup">
-        <label className={`choice ${none ? 'on' : ''}`}>
-          <input type="radio" name="start" checked={none} onChange={() => onChange(undefined)} data-testid="start-none" />
-          <span>{t('buildStartNone')}</span>
-        </label>
-        {data && data.chapters.length > 0 && <h3>{t('buildStartStudies')}</h3>}
-        {data?.chapters.map((c) => (
-          <label key={c.id} className={`choice ${base?.kind === 'chapter' && base.chapter.id === c.id ? 'on' : ''}`}>
-            <input type="radio" name="start" checked={base?.kind === 'chapter' && base.chapter.id === c.id} onChange={() => onChange({ kind: 'chapter', chapter: c })} data-testid="start-chapter" />
-            <span>
-              {c.name} <span className="muted small">· {c.author}</span>
-            </span>
-          </label>
-        ))}
-        {data && data.mine.length > 0 && <h3>{t('buildStartMine')}</h3>}
-        {data?.mine.map((r) => (
-          <label key={r.id} className={`choice ${base?.kind === 'opening' && base.row.id === r.id ? 'on' : ''}`}>
-            <input type="radio" name="start" checked={base?.kind === 'opening' && base.row.id === r.id} onChange={() => onChange({ kind: 'opening', row: r })} data-testid="start-mine" />
-            <span>{r.name}</span>
-          </label>
-        ))}
-      </div>
-    </>
   );
 }
 
@@ -654,7 +628,7 @@ function BuildRow({ c, busy, onRemove, onSwap }: { c: BuiltNode; busy: boolean; 
   return (
     <>
       <span className="muted small">{t('previewShare', { pct: Math.max(1, Math.round(c.prob * 100)) })}</span>
-      <button className="link-button danger" disabled={busy} onClick={() => onRemove(c.id)} aria-label={t('previewRemoveLabel', { move: c.san })} title={t('previewRemoveLabel', { move: c.san })} data-testid="tree-remove">
+      <button className="link-button danger" disabled={busy} onClick={() => onRemove(c.id)} aria-label={t('previewRemoveLabel', { move: c.san })} data-testid="tree-remove" {...tip(t('previewRemoveLabel', { move: c.san }))}>
         <TrashIcon />
       </button>
     </>

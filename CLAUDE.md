@@ -2,13 +2,28 @@
 
 ## Test strategy
 
-Run the smallest level that covers the change. Do not run the full suite after every small change.
+**Fixed rules. Locally the aim is fast and targeted; the full run happens in CI after a push.**
+
+- While working: only `pnpm test:changed`, plus the single Playwright specs that cover the screens changed (by file name or with `-g`).
+- After fixing a failing test: run that test again, not the whole set.
+- `pnpm test:commit` at most once per task, at the end.
+- `pnpm test:full` only when the user asks for it, or when Rust code, Cargo files, the Tauri config, the database schema or `playwright.config.ts` have changed.
+- Never repeat a run that has just been green when nothing has changed since.
+
+### The real app: never the user's data
+
+**When the real app is started for a test (`scripts/real-app`, an emulator or anything else), ALL of the app's data folders must point to a temporary folder: `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME`. The user's own repertoire, settings and keys are never opened or changed.**
+
+- `XDG_DATA_HOME` alone is not enough: the app's saved data lies under `XDG_CONFIG_HOME`.
+- The keychain is reached over the session bus, not through a folder: shut it off too (`DBUS_SESSION_BUS_ADDRESS=disabled:`).
+- The scripts in `scripts/real-app/` do all of this themselves (`isolate.sh`, `isolate.py`). Use them, or source them.
+- An Android emulator has its own storage. Never copy the user's data or sign-ins into it.
 
 ### Where the tests live
 
 All tests are under `tests/`:
 
-- `tests/unit/`: the unit tests, run by Vitest. Files are `*.test.ts`. Their helpers and mocks (`helpers.ts`, `mocks.ts`, `mockEngine.ts`, `mockExplorer.ts`, `nodeDriver.ts`, `engineHelpers.ts` and so on) are here too.
+- `tests/unit/`: the unit tests, run by Vitest. Files are `*.test.ts`. A test that takes more than about a second (real Stockfish, big data files, calibration) goes in a `*.slow.test.ts` file: `vitest run` leaves those out, `pnpm test:slow` and CI run them. The test files share their worker (`isolate: false` in `vite.config.ts`), so a test that changes something global puts it back. Their helpers and mocks (`helpers.ts`, `mocks.ts`, `mockEngine.ts`, `mockExplorer.ts`, `nodeDriver.ts`, `engineHelpers.ts` and so on) are here too.
 - `tests/e2e/`: the end-to-end tests, run by Playwright in Chromium and WebKit. Files are `*.spec.ts`. Their helpers (`helpers.ts` with `mockNetwork`) are here. The e2e tests may import from `tests/unit/` (for example `mockExplorer.ts`), never the other way round.
 - `tests/fixtures/`: data used by both kinds (PGN text, master-games JSON). Data used by only one kind lives with that kind.
 
@@ -16,10 +31,13 @@ All tests are under `tests/`:
 
 | Change | Run |
 | --- | --- |
-| Visual only (CSS, colours, piece sets, icons, images, spacing, texts that do not change behaviour) | `pnpm test:visual <screen>...` (typecheck + screenshots of the named screens only). No unit or Playwright tests. |
-| Behaviour, while working | `pnpm test:changed` (typecheck + `vitest related` on the changed files) |
-| Before each commit with behaviour changes | `pnpm test:commit` (typecheck + the full unit suite), plus the Playwright tests that cover the screens changed, by file or with `-g` |
-| End of a larger task, or when Rust code, Cargo files or the Tauri config changed | `pnpm test:full` (typecheck, lint, all unit tests, all e2e tests, Linux Tauri build) |
+| Visual only (CSS, colours, piece sets, icons, images, spacing, texts that do not change behaviour) | `pnpm test:visual <screen>...` (typecheck + screenshots of the named screens only). No unit or other Playwright tests. |
+| Behaviour, while working | `pnpm test:changed` (typecheck + `vitest related` on the changed files) and the Playwright specs of the changed screens |
+| End of a task with behaviour changes, once | `pnpm test:commit` (typecheck, lint, all ordinary unit tests; not the slow ones) |
+| Asked for, or Rust, Cargo files, Tauri config, database schema or `playwright.config.ts` changed | `pnpm test:full` (typecheck, lint, all unit tests including the slow ones, all e2e tests). No build. |
+| A Linux build of the app is needed | `pnpm test:build` (`tauri build`) |
+
+`pnpm test:slow` runs only the slow unit tests.
 
 Rules:
 

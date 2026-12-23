@@ -18,6 +18,15 @@ export class LichessError extends Error {
     super(message);
   }
 }
+/** The request never reached the other end: no connection. */
+export class OfflineError extends Error {
+  constructor(cause?: unknown) {
+    super('no connection', { cause });
+    this.name = 'OfflineError';
+  }
+}
+export const isOffline = (e: unknown) => e instanceof OfflineError;
+
 export const isRateLimited = (e: unknown) => e instanceof LichessError && e.status === 429;
 export const isAuthRequired = (e: unknown) => e instanceof LichessError && (e.status === 401 || e.status === 403);
 
@@ -234,12 +243,6 @@ export function outcomeShares(m: { white: number; draws: number; black: number }
     left--;
   }
   return [floor[0]!, floor[1]!, floor[2]!];
-}
-
-/** Bar length in percent: the most played move fills the row, others in proportion (never thinner than a sliver you can see). */
-export function barScale(total: number, maxTotal: number): number {
-  if (maxTotal <= 0 || total <= 0) return 0;
-  return Math.min(100, Math.max(6, Math.round((total / maxTotal) * 100)));
 }
 
 export function parseExplorer(json: string): ExplorerResult {

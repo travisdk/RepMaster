@@ -26,6 +26,8 @@ export const DEFAULT_NEW_PER_DAY = 10;
 export const DEFAULT_RETENTION = 0.9;
 
 /** Indexer politeness. Lichess asks for one request at a time. */
+/** How long the app waits before it tries the network again after finding none. */
+export const OFFLINE_RETRY_MS = 30_000;
 export const INDEXER_DELAY_MS = 2500;
 export const INDEXER_RATE_LIMIT_WAIT_MS = 65_000;
 export const INDEXER_MAX_STUDIES_PER_AUTHOR = 150;

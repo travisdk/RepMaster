@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { lineText } from '../core/extend';
-import { isAuthRequired, isRateLimited, parseStudyUrl } from '../core/lichess';
+import { isAuthRequired, isOffline, isRateLimited, parseStudyUrl } from '../core/lichess';
 import { parseChapters } from '../core/pgn';
 import { COLLECTION_GAME_LIMIT, isCollection, looksLikeCollection } from '../core/importChoice';
 import type { ImportKind } from '../core/importChoice';
@@ -20,6 +20,9 @@ import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
 import type { ClashItem } from './sameOpeningUi';
 import { LibraryImport } from './Library';
 import type { ImportSource } from './Library';
+import { Moves } from './SanText';
+import { tipOff } from './tip';
+import { isAndroidApp } from '../data/platform';
 
 interface Loaded {
   candidates: ImportCandidate[];
@@ -103,7 +106,7 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
         if (my !== seq.current) return;
         console.error('Could not read the pasted text or link', e);
         setStatus('error');
-        setError(isRateLimited(e) ? t('errRate') : isAuthRequired(e) ? t('errPrivate') : ref ? t('errStudy') : t('errPgn'));
+        setError(isOffline(e) ? t('errOffline') : isRateLimited(e) ? t('errRate') : isAuthRequired(e) ? t('errPrivate') : ref ? t('errStudy') : t('errPgn'));
       }
     }, 250);
     return () => clearTimeout(timer);
@@ -354,7 +357,7 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
             <input
               ref={fileRef}
               type="file"
-              accept=".pgn,.gz,application/x-chess-pgn,application/gzip,text/plain"
+              accept={isAndroidApp() ? undefined : '.pgn,.gz,application/x-chess-pgn,application/gzip,text/plain'}
               className="sr-only"
               data-testid="add-file"
               onChange={(e) => {
@@ -411,7 +414,7 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
           <h2 id="chapters-h">{loaded.studyTitle ?? t('chaptersFound')}</h2>
           {loaded.author && <p className="muted">{t('by', { author: loaded.author })}</p>}
           <div className="preview-bar" role="group" aria-label={t('previewBar')} data-testid="add-bar">
-            <button className="btn primary huge" disabled={!canImport(loaded.candidates)} onClick={() => void add()} data-testid="add-confirm">
+            <button className="btn primary huge" onClick={() => void add()} data-testid="add-confirm" {...tipOff(!canImport(loaded.candidates), t('tipPickChapter'))}>
               {t('addToMine')}
             </button>
             {chosen.length > 0 && !canImport(loaded.candidates) && (
@@ -469,7 +472,7 @@ function Receipt({ receipt, onContinue }: { receipt: { next: number; row: UserOp
     <Page title={t('receiptTitle')} subtitle={row.name}>
       <div className="panel narrow" data-testid="receipt">
         <p className="lead" data-testid="receipt-line">
-          {lineText(tree, nodeId)}
+          <Moves text={lineText(tree, nodeId)} />
         </p>
         <ExtensionBox
           state={ext.state}

@@ -11,6 +11,8 @@ import type { UserOpeningRow } from '../data/repositories';
 import { loadWikiIndex } from '../data/wikibooks';
 import { useApp } from './app';
 import { levelFor } from './extendUi';
+import { Moves, withMoves } from './SanText';
+import { tip, tipOff } from './tip';
 
 /** "Gaps in your repertoire": positions that come up often at the player's level where the repertoire has no answer. */
 export function GapsSection({ row, tree }: { row: UserOpeningRow; tree: OpeningTree }) {
@@ -111,7 +113,7 @@ export function GapsSection({ row, tree }: { row: UserOpeningRow; tree: OpeningT
         <>
           {(phase === 'idle' || phase === 'error') && (
             <p className="actions">
-              <button className="btn" onClick={() => void find()} data-testid="gaps-find">
+              <button className="btn" onClick={() => void find()} data-testid="gaps-find" {...tip(t('tipGapsFind'))}>
                 {t('gapsFind')}
               </button>
               <span className="muted small">{t('gapLevel', { range })}</span>
@@ -141,17 +143,19 @@ export function GapsSection({ row, tree }: { row: UserOpeningRow; tree: OpeningT
                 {gaps.map((g, i) => (
                   <li key={`${g.parentId}-${g.opponentMove?.san ?? ''}`} data-testid="gap" className="gap-item">
                     <div>
-                      <div data-testid="gap-text">{t('gapItem', { move: g.lastMove, pct: Math.max(1, Math.round(g.probability * 100)) })}</div>
-                      <div className="muted small">{g.line}</div>
+                      <div data-testid="gap-text">{withMoves(t, 'gapItem', { move: <Moves text={g.lastMove} /> }, { pct: Math.max(1, Math.round(g.probability * 100)) })}</div>
+                      <div className="muted small">
+                        <Moves text={g.line} />
+                      </div>
                     </div>
-                    <button className="btn" disabled={filling !== undefined} onClick={() => void fillOne(i)} data-testid="gap-fill">
+                    <button className="btn" onClick={() => void fillOne(i)} data-testid="gap-fill" {...tipOff(filling !== undefined, t('tipFilling'), t('tipGapFill'))}>
                       {t('gapFill')}
                     </button>
                   </li>
                 ))}
               </ul>
               {gaps.length > 1 && (
-                <button className="btn primary" disabled={filling !== undefined} onClick={() => void fillEvery()} data-testid="gap-fill-all">
+                <button className="btn primary" onClick={() => void fillEvery()} data-testid="gap-fill-all" {...tipOff(filling !== undefined, t('tipFilling'), t('tipGapFillAll'))}>
                   {t('gapFillAll')}
                 </button>
               )}

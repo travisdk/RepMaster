@@ -58,3 +58,6 @@ export function useMedia(query: string): boolean {
   }, [query]);
   return matches;
 }
+
+/** A window wide enough for a third column beside the board and the main panel (styles.css has the same width). */
+export const useThreeColumns = () => useMedia('(min-width: 1501px)');

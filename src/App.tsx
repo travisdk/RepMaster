@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { APP_NAME } from './core/config';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from 'react';
+import { APP_NAME, OFFLINE_RETRY_MS } from './core/config';
 import { storedCuratedList } from './core/authors';
 import type { Catalog } from './core/catalog';
 import { Indexer } from './core/indexer';
@@ -15,6 +15,7 @@ import { Repos } from './data/repositories';
 import type { Settings } from './data/repositories';
 import { bundledCurated } from './data/curatedBundled';
 import { makeT } from './i18n';
+import { useChessComSync } from './ui/chessComSync';
 import { GameSyncPrompt, useGameSync } from './ui/gameSync';
 import { TopNav } from './ui/TopNav';
 import { ECO_BACKFILL_KEY, backfillEco } from './core/libraryImport';
@@ -28,7 +29,10 @@ import { AppContext } from './ui/app';
 import type { AppCtx } from './ui/app';
 import type { Route } from './ui/routes';
 import { setSoundEnabled } from './ui/sound';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { applyAppearance } from './ui/appearance';
+import { tip } from './ui/tip';
+import { Tooltips } from './ui/Tooltips';
+import { handleBack } from './ui/androidBack';
 
 /** Test-only knobs; set by Playwright before the app loads, absent in normal use. */
 interface TestConfig {
@@ -113,6 +117,11 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
     leave();
     setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
   }, []);
+  // Android's back button and gesture (see androidBack.ts)
+  useEffect(() => {
+    window.__repmasterBack = () => handleBack(stack.length > 1, back);
+    return () => void delete window.__repmasterBack;
+  }, [stack.length, back]);
   const setPageDone = useCallback((key: string, done: boolean) => {
     if (done) scrolls.current.delete(key);
     setPages((all) => all.map((p) => (p.key === key ? { ...p, done } : p)));
@@ -134,6 +143,8 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
     if (testConfig()) (window as unknown as { __repmaster?: unknown }).__repmaster = { repos, bump, go };
   }, [repos, bump, go]);
   setSoundEnabled(settings.sound);
+  const { theme, accent, boardColors } = settings;
+  useLayoutEffect(() => applyAppearance({ theme, accent, boardColors }), [theme, accent, boardColors]);
 
   useEffect(() => {
     document.documentElement.lang = settings.language;
@@ -144,6 +155,21 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
   useEffect(() => {
     const signal = { aborted: false };
     let bumpTimer: ReturnType<typeof setTimeout> | undefined;
+    // without a connection the work starts again by itself: after a while, or when the app comes to the front.
+    // (The web view of the Android app cannot tell whether there is a network, so it is found out by trying.)
+    let stopWaiting = () => {};
+    const tryAgainLater = () => {
+      const again = () => setReindexKey((k) => k + 1);
+      const front = () => void (document.visibilityState === 'visible' && again());
+      const later = setTimeout(again, OFFLINE_RETRY_MS);
+      window.addEventListener('online', again);
+      document.addEventListener('visibilitychange', front);
+      stopWaiting = () => {
+        clearTimeout(later);
+        window.removeEventListener('online', again);
+        document.removeEventListener('visibilitychange', front);
+      };
+    };
     // New studies show up on the page as they are found, but at most a few times a second
     const bumpSoon = () => {
       if (bumpTimer || signal.aborted) return;
@@ -169,7 +195,7 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
           delayMs: testConfig()?.indexerDelayMs,
           rateLimitWaitMs: testConfig()?.rateLimitWaitMs,
         });
-        await indexer.runAll(names);
+        if ((await indexer.runAll(names)) === 'offline' && !signal.aborted) tryAgainLater();
       } catch {
         /* offline: try again next start */
       } finally {
@@ -184,6 +210,7 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
       signal.aborted = true;
       clearTimeout(timer);
       clearTimeout(bumpTimer);
+      stopWaiting();
     };
   }, [api, catalog, repos, reindexKey, settings.indexCurated]);
 
@@ -199,26 +226,31 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
     rateWaitMs: testConfig()?.rateLimitWaitMs,
   });
 
-  const ctx: AppCtx = { gameSync, repos, catalog, settings, setSetting, t, api, http, engine, makeExplorer, auth, authState, route, go, back, version, bump, indexing, indexPhase, setIndexFocus, reindex };
+  const chessCom = useChessComSync({
+    repos,
+    http,
+    catalog,
+    auto: settings.chessComAuto,
+    bump,
+    startDelayMs: testConfig()?.startDelayMs ?? 4000,
+    rateWaitMs: testConfig()?.rateLimitWaitMs,
+  });
+
+  const ctx: AppCtx = { chessCom, gameSync, repos, catalog, settings, setSetting, t, api, http, engine, makeExplorer, auth, authState, route, go, back, version, bump, indexing, indexPhase, setIndexFocus, reindex };
   return (
     <AppContext.Provider value={ctx}>
-      <div className={`app theme-${settings.boardTheme} pieces-${settings.pieceSet}`}>
+      <div className={`app pieces-${settings.pieceSet}`}>
         <header className="topbar">
           <button className="brand" onClick={() => go({ name: 'home' })} aria-label={APP_NAME}>
             <LogoMark size={24} /> <span className="brand-name">{APP_NAME}</span>
           </button>
-          <TopNav />
-          {stack.length > 1 && (
-            <button className="btn ghost back" onClick={back} aria-label={t('back')} title={t('back')} data-testid="back">
-              <span aria-hidden="true">←</span>
-              <span className="back-text"> {t('back')}</span>
-            </button>
-          )}
+          <TopNav onBack={stack.length > 1 ? back : undefined} />
+          <FullscreenButton />
           <button
             className={`btn ghost icon-btn ${route.name === 'settings' ? 'active' : ''}`}
             onClick={() => go({ name: 'settings' })}
             aria-label={t('navSettings')}
-            title={t('navSettings')}
+            {...tip(t('navSettings'))}
             aria-current={route.name === 'settings' ? 'page' : undefined}
             data-testid="nav-settings"
           >
@@ -227,18 +259,8 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
               <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
             </svg>
           </button>
-          {'__TAURI_INTERNALS__' in window && <FullscreenButton />}
-          {'__TAURI_INTERNALS__' in window && (
-            <button className="btn ghost window-close" onClick={() => void getCurrentWindow().minimize()} aria-label={t('minimizeWindow')} title={t('minimizeWindow')} data-testid="minimize-window">
-              –
-            </button>
-          )}
-          {'__TAURI_INTERNALS__' in window && (
-            <button className="btn ghost window-close" onClick={() => void getCurrentWindow().close()} aria-label={t('closeWindow')} title={t('closeWindow')} data-testid="close-window">
-              ✕
-            </button>
-          )}
         </header>
+        <Tooltips enabled={settings.tooltips} />
         <GameSyncPrompt />
         {pages.map((p) => (
           // each page sees its own address, also while another one is on screen; the page on screen sees the address it was opened at
@@ -252,6 +274,11 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
           {gameSync.running && (
             <span className="indexing" data-testid="syncing">
               <span className="spinner" aria-hidden /> {t('syncRunning', { n: gameSync.added })}
+            </span>
+          )}
+          {chessCom.running && (
+            <span className="indexing" data-testid="syncing-chesscom">
+              <span className="spinner" aria-hidden /> {chessCom.progress ? t('chessComRunning', { m: chessCom.progress.month, total: chessCom.progress.months, n: chessCom.progress.added }) : t('chessComStarting')}
             </span>
           )}
           {indexing && indexing.total > 0 && (

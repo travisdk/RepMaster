@@ -6,8 +6,9 @@
 # Writes screenshots out-dir/step-*.png so that what the user sees can be checked.
 set -u
 CARD_X=$1; CARD_Y=$2; FILE=$3; OUT=$4
-mkdir -p "$OUT/xdg"
-export XDG_DATA_HOME=$OUT/xdg/data XDG_CONFIG_HOME=$OUT/xdg/config XDG_CACHE_HOME=$OUT/xdg/cache
+mkdir -p "$OUT"
+# shellcheck source=isolate.sh
+source "$(dirname "$0")/isolate.sh"
 cd "$(dirname "$0")/../../src-tauri"
 ./target/debug/repmaster > "$OUT/app.log" 2>&1 &
 APP=$!

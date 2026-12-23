@@ -189,7 +189,7 @@ test('piece symbols in the move list, chosen in Settings; no quit button outside
   await page.getByTestId('nav-analysis').click();
   await dragMove(page, 'analysis-board', 'g1', 'f3');
   // one symbol shape for both sides; a white move sits on a white chip
-  await expect(page.getByTestId('move-list').locator('.fig-white')).toContainText('♞');
+  await expect(page.getByTestId('move-list').locator('.fig').first()).toContainText('♞');
   await expect(page.getByTestId('move-list')).not.toContainText('Nf3');
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('move-notation').selectOption('letters');

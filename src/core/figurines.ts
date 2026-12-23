@@ -1,11 +1,7 @@
-import { turnOf } from './chessutil';
-import type { Color } from './types';
-
 /**
- * Piece letters in move notation: 'letters' (Nf3) or 'symbols' (the piece letter becomes a chess symbol, ♞f3).
- * The symbols are Unicode characters, so no image files are needed. One symbol shape is used for both sides;
- * the colour comes from the chip the symbol is shown on (see the .fig classes in styles.css):
- * white = white symbol with a thin black outline on a white chip, black = a solid black chip.
+ * Piece letters in move notation: 'letters' (Nf3) or 'symbols' (figurine notation, ♞f3).
+ * The symbols are Unicode characters, so no image files are needed. The same filled shape is used for both sides, in the
+ * colour of the text: the move number and "…" tell who moves.
  */
 export type MoveNotation = 'letters' | 'symbols';
 
@@ -36,7 +32,32 @@ export function sanSegments(san: string, notation: MoveNotation): SanSegment[] {
   return out;
 }
 
-/** The side that played the move, from the position after it. */
-export function moverOf(fenAfter: string): Color {
-  return turnOf(fenAfter) === 'white' ? 'black' : 'white';
+export type MoveToken = { text: string } | { san: string };
+
+const NUMBER = /^(\d+(?:\.\.\.|…|\.))(.*)$/;
+const SAN = /^(O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)([+#!?]*[,;.]?)$/;
+
+/** A row of moves as text ("1. e4 c5 2. Nf3", "2…Nf6"), split into the moves and what stands between them. */
+export function moveTokens(line: string): MoveToken[] {
+  const out: MoveToken[] = [];
+  const text = (t: string) => {
+    const last = out[out.length - 1];
+    if (last && 'text' in last) last.text += t;
+    else if (t) out.push({ text: t });
+  };
+  for (let word of line.split(/(\s+)/)) {
+    const number = NUMBER.exec(word);
+    if (number) {
+      text(number[1]!);
+      word = number[2]!;
+    }
+    const move = SAN.exec(word);
+    if (!move) {
+      text(word);
+      continue;
+    }
+    out.push({ san: move[1]! });
+    text(move[2]!);
+  }
+  return out;
 }

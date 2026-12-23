@@ -11,23 +11,25 @@ import { CURATED_AUTHORS_URL } from '../core/config';
 import { CURATED_FETCHED_KEY, CURATED_RAW_KEY, checkCuratedAuthors, storedCuratedList } from '../core/authors';
 import { bundledCurated } from '../data/curatedBundled';
 import { COVERAGES, LEVELS } from '../core/levels';
+import { ACCENTS, BOARD_COLORS, THEMES } from '../core/appearance';
 import type { MoveNotation } from '../core/figurines';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { COVERAGE_KEY } from './BuildGuide';
 import { LEVEL_KEY } from './levelText';
 import { documentDir, homeDir } from '@tauri-apps/api/path';
 import { invoke } from '@tauri-apps/api/core';
 import { backupPath, backupSize, writeBackup } from '../data/backup';
 import type { BackupInfo } from '../data/backup';
+import { ChessComSettings } from './chessComSync';
 import { GameSyncSettings } from './gameSync';
 import { useApp } from './app';
 import { ExternalLink, Page } from './components';
 import { useAsync } from './hooks';
+import { tip } from './tip';
+import { isAndroidApp } from '../data/platform';
+import { backupToChosenPlace, pickBackup, removeCopy } from '../data/androidFiles';
 
 /** Shown as "1.0 beta 1", from the version in package.json (see core/version.ts). */
 const APP_VERSION = displayVersion(packageVersion);
-
-const THEMES: Settings['boardTheme'][] = ['green', 'brown', 'blue', 'grey'];
 
 export function SettingsPage() {
   const { settings, setSetting, t, repos, reindex, version, bump, http } = useApp();
@@ -89,27 +91,47 @@ export function SettingsPage() {
         <section className="panel">
           <h2>{t('appearance')}</h2>
           <div className="field-row">
-            <span>{t('boardTheme')}</span>
-            <div className="swatches" role="radiogroup" aria-label={t('boardTheme')}>
-              {THEMES.map((th) => (
-                <button
-                  key={th}
-                  role="radio"
-                  aria-checked={settings.boardTheme === th}
-                  className={`swatch theme-${th} ${settings.boardTheme === th ? 'on' : ''}`}
-                  onClick={() => void setSetting('boardTheme', th)}
-                  title={t(`theme_${th}` as 'theme_green')}
-                  data-testid={`theme-${th}`}
-                />
+            <span>{t('themeSetting')}</span>
+            <div className="segmented" role="radiogroup" aria-label={t('themeSetting')}>
+              {THEMES.map((v) => (
+                <button key={v} type="button" role="radio" aria-checked={settings.theme === v} className={settings.theme === v ? 'on' : ''} onClick={() => void setSetting('theme', v)} data-testid={`look-${v}`}>
+                  {t(`look_${v}`)}
+                </button>
               ))}
             </div>
           </div>
+          <div className="field-row">
+            <span>{t('accentSetting')}</span>
+            <div className="swatches" role="radiogroup" aria-label={t('accentSetting')}>
+              {ACCENTS.map((v) => (
+                <button key={v} type="button" role="radio" aria-checked={settings.accent === v} aria-label={t(`color_${v}`)} className={`swatch accent-${v} ${settings.accent === v ? 'on' : ''}`} onClick={() => void setSetting('accent', v)} data-testid={`accent-${v}`} {...tip(t(`color_${v}`))} />
+              ))}
+            </div>
+          </div>
+          <div className="field-row">
+            <span>{t('boardColorsSetting')}</span>
+            <div className="swatches" role="radiogroup" aria-label={t('boardColorsSetting')}>
+              {BOARD_COLORS.map((v) => (
+                <button key={v} type="button" role="radio" aria-checked={settings.boardColors === v} aria-label={t(`color_${v}`)} className={`swatch board-${v} ${settings.boardColors === v ? 'on' : ''}`} onClick={() => void setSetting('boardColors', v)} data-testid={`board-${v}`} {...tip(t(`color_${v}`))} />
+              ))}
+            </div>
+          </div>
+          {!isAndroidApp() && (
+            <label className="field-row">
+              <span>{t('showTips')}</span>
+              <input type="checkbox" checked={settings.tooltips} onChange={(e) => void setSetting('tooltips', e.target.checked)} data-testid="tooltips-setting" />
+            </label>
+          )}
           <label className="field-row">
             <span>{t('pieceSet')}</span>
             <select value={settings.pieceSet} onChange={(e) => void setSetting('pieceSet', e.target.value as Settings['pieceSet'])}>
               <option value="classic">{t('pieces_classic')}</option>
               <option value="bold">{t('pieces_bold')}</option>
             </select>
+          </label>
+          <label className="field-row">
+            <span>{t('capturedSetting')}</span>
+            <input type="checkbox" checked={settings.showCaptured} onChange={(e) => void setSetting('showCaptured', e.target.checked)} data-testid="captured-setting" />
           </label>
           <label className="field-row">
             <span>{t('moveNotation')}</span>
@@ -229,6 +251,8 @@ export function SettingsPage() {
 
         <GameSyncSettings />
 
+        <ChessComSettings />
+
         <section className="panel" data-testid="authors">
           <h2>{t('authors')}</h2>
           <p className="muted">{t('authorsHint')}</p>
@@ -343,22 +367,13 @@ export function SettingsPage() {
             {t('creditPuzzles')} <ExternalLink href="https://database.lichess.org/#puzzles">lichess.org</ExternalLink>
           </p>
         </section>
+        {inTauri() && <BackupSection />}
       </div>
-      {inTauri() && <BackupSection />}
-      {inTauri() && (
-        <section aria-labelledby="quit-h">
-          <h2 id="quit-h">{t('quitApp')}</h2>
-          <p className="muted small">{t('quitHint')}</p>
-          <button className="btn ghost" onClick={() => void getCurrentWindow().close()} data-testid="quit-app">
-            {t('quitApp')}
-          </button>
-        </section>
-      )}
     </Page>
   );
 }
 
-/** True inside the desktop app (not in the browser test build, where there is no window to close). */
+/** True inside the desktop app (not in the browser test build). */
 function inTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -372,6 +387,7 @@ const backupFolder = () => documentDir().catch(() => homeDir());
  */
 function BackupSection() {
   const { t, repos, settings } = useApp();
+  const android = isAndroidApp();
   const [state, setState] = useState<{ kind: 'idle' } | { kind: 'busy' } | { kind: 'done'; path: string } | { kind: 'failed' }>({ kind: 'idle' });
   const [list, setList] = useState<BackupInfo[] | undefined>();
   const [choice, setChoice] = useState<string | undefined>();
@@ -379,12 +395,26 @@ function BackupSection() {
   async function backup() {
     setState({ kind: 'busy' });
     try {
+      if (android) {
+        setState((await backupToChosenPlace(repos.db, await backupFolder())) ? { kind: 'done', path: '' } : { kind: 'idle' });
+        return;
+      }
       const path = backupPath(await backupFolder(), new Date());
       await writeBackup(repos.db, path);
       setState({ kind: 'done', path });
       if (list) void showList();
     } catch (e) {
       console.error('Backup failed', e);
+      setState({ kind: 'failed' });
+    }
+  }
+  /** Android: one file chosen in the system's dialog, in place of the list of the Documents folder. */
+  async function pick() {
+    setRestore('idle');
+    try {
+      setChoice(await pickBackup(await backupFolder()));
+    } catch (e) {
+      console.error('Could not read the chosen backup', e);
       setState({ kind: 'failed' });
     }
   }
@@ -397,29 +427,35 @@ function BackupSection() {
     setRestore('busy');
     try {
       // what is here now is kept as a backup first, so a wrong choice can be undone
-      await writeBackup(repos.db, backupPath(await backupFolder(), new Date(), 'before-restore'));
+      // (not on Android, where the app's own folder is closed to the user: the question says to make a backup first)
+      if (!android) await writeBackup(repos.db, backupPath(await backupFolder(), new Date(), 'before-restore'));
       await invoke('stage_restore', { name });
-      await invoke('restart_app');
+      if (!android) return void (await invoke('restart_app'));
+      // an Android app cannot start itself again: the data is closed, replaced, and the page loaded anew
+      await repos.db.close?.();
+      await invoke('apply_restore');
+      await removeCopy(`${await backupFolder()}/${name}`);
+      location.reload();
     } catch (e) {
       console.error('Restore failed', e);
       setRestore('failed');
     }
   }
   return (
-    <section aria-labelledby="backup-h" data-testid="backup-section">
+    <section className="panel" aria-labelledby="backup-h" data-testid="backup-section">
       <h2 id="backup-h">{t('backupTitle')}</h2>
-      <p className="muted small">{t('backupHint')}</p>
+      <p className="muted small">{t(android ? 'backupHintAndroid' : 'backupHint')}</p>
       <div className="row-actions">
         <button className="btn" onClick={() => void backup()} disabled={state.kind === 'busy'} data-testid="backup-now">
           {state.kind === 'busy' ? t('backupBusy') : t('backupNow')}
         </button>
-        <button className="btn ghost" onClick={() => void showList()} data-testid="restore-open">
+        <button className="btn ghost" onClick={() => void (android ? pick() : showList())} data-testid="restore-open">
           {t('restoreOpen')}
         </button>
       </div>
       {state.kind === 'done' && (
         <p role="status" data-testid="backup-done">
-          {t('backupDone', { path: state.path })}
+          {android ? t('backupSaved') : t('backupDone', { path: state.path })}
         </p>
       )}
       {state.kind === 'failed' && (
@@ -448,7 +484,7 @@ function BackupSection() {
       )}
       {choice && (
         <div className="login-card" role="alertdialog" aria-label={t('restoreTitle')} data-testid="restore-confirm">
-          <p>{t('restoreConfirm', { name: choice })}</p>
+          <p>{android ? t('restoreConfirmAndroid') : t('restoreConfirm', { name: choice })}</p>
           <div className="row-actions">
             <button className="btn primary" onClick={() => void restoreNow(choice)} disabled={restore === 'busy'} data-testid="restore-go">
               {restore === 'busy' ? t('restoreBusy') : t('restoreGo')}

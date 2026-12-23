@@ -5,6 +5,8 @@ import type { LibraryGame, LibrarySearch } from '../data/repositories';
 import { useApp } from './app';
 import { TrashIcon } from './components';
 import { useAsync } from './hooks';
+import { tip } from './tip';
+import { isAndroidApp } from '../data/platform';
 
 /** What an import can start from: a file, or text that was pasted. */
 export type ImportSource = { file: File } | { text: string };
@@ -107,7 +109,7 @@ export function LibraryImport({ start }: { start?: ImportSource }) {
             <input
               ref={fileRef}
               type="file"
-              accept=".pgn,.gz,application/x-chess-pgn,application/gzip,text/plain"
+              accept={isAndroidApp() ? undefined : '.pgn,.gz,application/x-chess-pgn,application/gzip,text/plain'}
               className="sr-only"
               data-testid="library-file"
               onChange={(e) => {
@@ -199,7 +201,7 @@ export function LibrarySection() {
                 {i.name} · {t('libraryGames', { n: i.games })}
               </span>
               {askRemove !== i.id ? (
-                <button className="btn ghost small danger" onClick={() => setAskRemove(i.id)} data-testid="library-remove" aria-label={t('libraryRemove')} title={t('libraryRemove')}>
+                <button className="btn ghost small danger" onClick={() => setAskRemove(i.id)} data-testid="library-remove" aria-label={t('libraryRemove')} {...tip(t('libraryRemove'))}>
                   <TrashIcon />
                 </button>
               ) : (
@@ -290,12 +292,13 @@ function LibrarySearchBox({ excluded, allLeftOut }: { excluded: number[]; allLef
             <li key={g.id} className="row-actions">
               <button className="btn ghost small" onClick={() => go({ name: 'libraryGame', id: g.id })} data-testid="library-game">
                 {g.white} – {g.black}
+                {g.source ? ` · ${g.source}` : ''}
                 {g.year ? ` · ${g.year}` : ''} · {g.result}
                 {g.eco ? ` · ${g.eco}` : ''}
                 {g.opening ? ` · ${g.opening}` : ''}
               </button>
               {askDelete !== g.id ? (
-                <button className="btn ghost small danger" onClick={() => setAskDelete(g.id)} data-testid="library-game-delete" aria-label={t('delete')} title={t('delete')}>
+                <button className="btn ghost small danger" onClick={() => setAskDelete(g.id)} data-testid="library-game-delete" aria-label={t('delete')} {...tip(t('delete'))}>
                   <TrashIcon />
                 </button>
               ) : (

@@ -11,6 +11,9 @@ import { useApp } from './app';
 import { usePageShown } from './keepAlive';
 import type { AppCtx } from './app';
 import { useAsync } from './hooks';
+import { Moves, withMoves } from './SanText';
+import { Fragment } from 'react';
+import { tip } from './tip';
 
 /** The level, game speeds and thoroughness to use for one opening: what it was built with, else the user's defaults. */
 export function levelFor(row: UserOpeningRow, settings: Settings) {
@@ -152,15 +155,20 @@ export function ExtensionBox({
     );
   }
   const { s } = state;
-  const moves = s.moves.map((m) => `${nextMoveLabel(tree, s.nodeId, m.san)} (${Math.max(1, Math.round(m.share * 100))}\u00a0%)`).join(', ');
+  const moves = s.moves.map((m, i) => (
+    <Fragment key={m.san}>
+      {i > 0 && ', '}
+      <Moves text={nextMoveLabel(tree, s.nodeId, m.san)} /> ({Math.max(1, Math.round(m.share * 100))}{'\u00a0'}%)
+    </Fragment>
+  ));
   const side = t(otherColor(row.color));
   return (
     <div className="extend-box" role="region" aria-label={t('extTitle')} data-testid="extend-box" data-turn={s.turn}>
       <strong>{t('extTitle')}</strong>
-      <p data-testid="ext-moves">{s.turn === 'opponent' ? t('extOpponentPlays', { side, moves }) : t('extYouNeed', { moves })}</p>
+      <p data-testid="ext-moves">{s.turn === 'opponent' ? withMoves(t, 'extOpponentPlays', { moves: <>{moves}</> }, { side }) : withMoves(t, 'extYouNeed', { moves: <>{moves}</> })}</p>
       <p className="muted small">{t('extHow', { pct: Math.max(1, Math.round(s.probability * 100)) })}</p>
       <p className="actions">
-        <button className="btn primary" onClick={() => onBuild(s.nodeId)} data-testid="ext-build">
+        <button className="btn primary" onClick={() => onBuild(s.nodeId)} data-testid="ext-build" {...tip(t('tipExtend'))}>
           {t('extBuild')}
         </button>
         <button className="btn ghost" onClick={onDismiss} data-testid="ext-later">
@@ -267,7 +275,7 @@ export function CoverageSection({ row, tree }: { row: UserOpeningRow; tree: Open
         <div className="extend-box" data-testid="cover-note">
           <p>{t('coverNote', { pct: Math.round(cov.coverage * 100) })}</p>
           {cov.best && (
-            <button className="btn primary" onClick={() => go({ name: 'extend', id: row.id, node: cov.best!.nodeId })} data-testid="cover-build">
+            <button className="btn primary" onClick={() => go({ name: 'extend', id: row.id, node: cov.best!.nodeId })} data-testid="cover-build" {...tip(t('tipExtend'))}>
               {t('coverBuildMore')}
             </button>
           )}

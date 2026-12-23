@@ -110,14 +110,26 @@ describe('"You are in": what the box says', () => {
     expect(whereAmI(c, [])).toEqual({ kind: 'start' });
   });
 
-  it('keeps the last known opening after the line has left the catalog, and says it is out of book', () => {
+  it('keeps the last known opening after the line has gone on, and says after which move the name belongs', () => {
     const w = whereAmI(c, line('e4 e5 Nf3 Nc6 Bc4 Nf6 d3')); // Italian Game, then two moves beyond it
-    expect(w).toMatchObject({ kind: 'known', outOfBook: true });
-    expect((w as { opening: { name: string; eco: string } }).opening).toMatchObject({ name: 'Italian Game', eco: 'C50' });
+    expect(w).toMatchObject({ kind: 'known', earlier: true, after: { number: '3.', san: 'Bc4', by: 'white' }, opening: { name: 'Italian Game', eco: 'C50' } });
   });
 
-  it('a position of the catalog itself is not "out of book"', () => {
-    expect(whereAmI(c, line('e4 c6'))).toMatchObject({ kind: 'known', outOfBook: false });
+  it('writes a move of Black with three dots', () => {
+    const w = whereAmI(c, line('e4 c6 a3')); // Caro-Kann Defense after Black's first move
+    expect(w).toMatchObject({ kind: 'known', earlier: true, after: { number: '1...', san: 'c6', by: 'black' } });
+  });
+
+  it('adds nothing when the position has its own name', () => {
+    const w = whereAmI(c, line('e4 c6'));
+    expect(w).toMatchObject({ kind: 'known', earlier: false });
+    expect(w).not.toHaveProperty('after.san');
+  });
+
+  it('names no move when the line starts in the named position', () => {
+    const w = whereAmI(c, line('e4 c6 a3').slice(2));
+    expect(w).toMatchObject({ kind: 'known', earlier: true });
+    expect(w).not.toHaveProperty('after.san');
   });
 
   it('says "not a named opening" only when no position along the way is known', () => {

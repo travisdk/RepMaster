@@ -58,7 +58,7 @@ export function chapterEndFen(c: ImportCandidate): string {
  * How many lines the chapter gives in Learn: the same count as Learn shows, from the side the user chose (or the
  * side the chapter is set to by default, before a choice is made).
  */
-export function chapterLineCount(c: ImportCandidate): number {
+export function chapterLineCount(c: Pick<ImportCandidate, 'chapter' | 'color' | 'suggested'>): number {
   if (!c.chapter.supported) return 0;
   const tree = buildTree(c.chapter.game, c.color ?? c.suggested ?? c.chapter.meta.orientation ?? 'white');
   return tree ? buildLines(tree, trainableNodeIds(tree)).length : 0;

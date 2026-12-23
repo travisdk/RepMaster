@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { version as packageVersion } from '../../package.json';
+import type { Catalog } from '../core/catalog';
+import { CHESSCOM_SYNC_KEY, ChessComApi, ChessComError, ChessComNotFound, syncChessComGames } from '../core/chessCom';
+import type { ChessComProgress, ChessComSyncState } from '../core/chessCom';
+import { APP_NAME } from '../core/config';
+import type { HttpClient } from '../core/lichess';
+import { SyncCollectionRemoved } from '../core/lichessGames';
+import type { Repos } from '../data/repositories';
+import { useApp } from './app';
+import { useAsync } from './hooks';
+
+/** Chess.com asks for a way to reach the maker of a program. */
+const USER_AGENT = `${APP_NAME}/${packageVersion} (+https://github.com/travisdk/RepMaster)`;
+
+export type ChessComProblem = 'notFound' | 'rateLimit' | 'failed';
+
+interface Status {
+  running: boolean;
+  progress?: ChessComProgress;
+  problem?: ChessComProblem;
+}
+
+export interface ChessComSync extends Status {
+  /** Fetch what is new for this username (the first time: everything). */
+  fetch(username: string): void;
+  stop(): void;
+  removeGames(): Promise<void>;
+}
+
+interface Deps {
+  repos: Repos;
+  http: HttpClient;
+  catalog: Catalog;
+  auto: boolean;
+  bump(): void;
+  startDelayMs: number;
+  rateWaitMs?: number;
+}
+
+export function useChessComSync(d: Deps): ChessComSync {
+  const [status, setStatus] = useState<Status>({ running: false });
+  const deps = useRef(d);
+  deps.current = d;
+  const signal = useRef({ aborted: false });
+  /** Runs follow each other, so two never write at the same time. */
+  const queue = useRef(Promise.resolve());
+  const busy = useRef(false);
+  const [api] = useState(() => new ChessComApi(d.http, { userAgent: USER_AGENT, rateWaitMs: d.rateWaitMs }));
+
+  const stop = useCallback(() => {
+    signal.current.aborted = true;
+  }, []);
+
+  const fetch = useCallback(
+    (username: string) => {
+      stop();
+      const mine = { aborted: false };
+      signal.current = mine;
+      queue.current = queue.current.then(async () => {
+        const { repos, catalog } = deps.current;
+        if (mine.aborted) return;
+        busy.current = true;
+        setStatus({ running: true });
+        let problem: ChessComProblem | undefined;
+        try {
+          await syncChessComGames({
+            api,
+            store: repos.library,
+            catalog,
+            username,
+            state: (await repos.settings.getRaw(CHESSCOM_SYNC_KEY)) as ChessComSyncState | undefined,
+            saveState: (s) => repos.settings.setRaw(CHESSCOM_SYNC_KEY, s),
+            signal: mine,
+            onProgress: (progress) => setStatus({ running: true, progress }),
+          });
+        } catch (e) {
+          if (e instanceof SyncCollectionRemoved) await repos.settings.deleteRaw(CHESSCOM_SYNC_KEY);
+          else {
+            // offline or a problem at Chess.com: what is saved stays, and the next run continues from there
+            problem = e instanceof ChessComNotFound ? 'notFound' : e instanceof ChessComError && e.status === 429 ? 'rateLimit' : 'failed';
+            console.warn('Sync of Chess.com games failed', e);
+          }
+        }
+        busy.current = false;
+        setStatus({ running: false, problem });
+        deps.current.bump();
+      });
+    },
+    [api, stop],
+  );
+
+  useEffect(() => {
+    if (!d.auto) return;
+    const timer = setTimeout(async () => {
+      const { repos } = deps.current;
+      const state = (await repos.settings.getRaw(CHESSCOM_SYNC_KEY)) as ChessComSyncState | undefined;
+      if (!state || busy.current) return;
+      // a collection removed since last time means the user does not want the games any more
+      if (!(await repos.library.imports()).some((i) => i.id === state.importId)) await repos.settings.deleteRaw(CHESSCOM_SYNC_KEY);
+      else fetch(state.username);
+    }, d.startDelayMs);
+    return () => clearTimeout(timer);
+  }, [d.auto, d.startDelayMs, fetch]);
+
+  const removeGames = useCallback(async () => {
+    const { repos, bump } = deps.current;
+    stop();
+    await queue.current;
+    const state = (await repos.settings.getRaw(CHESSCOM_SYNC_KEY)) as ChessComSyncState | undefined;
+    if (state) await repos.library.removeImport(state.importId);
+    await repos.settings.deleteRaw(CHESSCOM_SYNC_KEY);
+    setStatus({ running: false });
+    bump();
+  }, [stop]);
+
+  return { ...status, fetch, stop, removeGames };
+}
+
+/** "Fetching month 3 of 14 … 25 new", or a plain line while the months are being looked up. */
+export function useChessComRunning(): string {
+  const { t, chessCom } = useApp();
+  const p = chessCom.progress;
+  return p ? t('chessComRunning', { m: p.month, total: p.months, n: p.added }) : t('chessComStarting');
+}
+
+/** The part of Settings for Chess.com. */
+export function ChessComSettings() {
+  const { t, repos, settings, setSetting, chessCom, version } = useApp();
+  const state = useAsync(async () => ((await repos.settings.getRaw(CHESSCOM_SYNC_KEY)) as ChessComSyncState | undefined) ?? null, [version, chessCom.running]);
+  const running = useChessComRunning();
+  const [typed, setTyped] = useState<string>();
+  const [askRemove, setAskRemove] = useState(false);
+  const name = (typed ?? state.data?.username ?? '').trim();
+  const same = !!state.data && state.data.username.toLowerCase() === name.toLowerCase();
+  const problem = chessCom.problem && !chessCom.running ? chessCom.problem : undefined;
+  return (
+    <section className="panel" aria-labelledby="chesscom-h" data-testid="chesscom-section">
+      <h2 id="chesscom-h">Chess.com</h2>
+      <p className="muted small">{t('chessComHint')}</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name && !chessCom.running) chessCom.fetch(name);
+        }}
+      >
+        <label className="field-row">
+          <span>{t('chessComUser')}</span>
+          <input type="text" value={typed ?? state.data?.username ?? ''} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} data-testid="chesscom-user" />
+        </label>
+        <label className="field-row">
+          <span>{t('chessComAuto')}</span>
+          <input type="checkbox" checked={settings.chessComAuto} onChange={(e) => void setSetting('chessComAuto', e.target.checked)} data-testid="chesscom-auto" />
+        </label>
+        <div className="row-actions">
+          {chessCom.running ? (
+            <>
+              <span role="status" data-testid="chesscom-running">
+                {running}
+              </span>
+              <button type="button" className="btn ghost small" onClick={chessCom.stop} data-testid="chesscom-stop">
+                {t('cancel')}
+              </button>
+            </>
+          ) : (
+            <button type="submit" className="btn" disabled={!name} data-testid={same ? 'chesscom-sync' : 'chesscom-fetch'}>
+              {t(same ? 'syncNow' : 'chessComFetch')}
+            </button>
+          )}
+        </div>
+      </form>
+      {problem && (
+        <p role="alert" data-testid="chesscom-problem">
+          {t(problem === 'notFound' ? 'chessComNotFound' : problem === 'rateLimit' ? 'chessComRateLimit' : 'syncFailed')}
+        </p>
+      )}
+      {state.data?.lastSyncAt && (
+        <p className="muted small" data-testid="chesscom-last">
+          {t('syncLast', { date: new Date(state.data.lastSyncAt).toLocaleString(settings.language === 'da' ? 'da-DK' : 'en-GB') })}
+        </p>
+      )}
+      {state.data &&
+        (!askRemove ? (
+          <button className="btn ghost small danger" onClick={() => setAskRemove(true)} data-testid="chesscom-remove">
+            {t('syncRemove')}
+          </button>
+        ) : (
+          <span className="confirm-inline" role="alert">
+            {t('chessComRemoveAsk')}{' '}
+            <button
+              className="btn primary small danger"
+              onClick={() =>
+                void chessCom.removeGames().then(() => {
+                  setAskRemove(false);
+                  setTyped(undefined);
+                })
+              }
+              data-testid="chesscom-remove-yes"
+            >
+              {t('libraryRemoveYes')}
+            </button>{' '}
+            <button className="btn ghost small" onClick={() => setAskRemove(false)}>
+              {t('cancel')}
+            </button>
+          </span>
+        ))}
+    </section>
+  );
+}

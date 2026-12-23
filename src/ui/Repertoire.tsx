@@ -21,16 +21,10 @@ export function RepertoirePage() {
     <Page
       title={t('repertoireTitle')}
       subtitle={t('repertoireSubtitle')}
-      actions={
-        <>
-          <button className="btn" onClick={() => go({ name: 'cleanup' })} data-testid="cleanup-from-repertoire">
-            {t('cleanupButton')}
-          </button>
-          <button className="btn" onClick={() => go({ name: 'build' })} data-testid="build-from-repertoire">
-            {t('buildRepertoire')}
-          </button>
-        </>
-      }
+      menu={[
+        { label: t('cleanupButton'), testId: 'cleanup-from-repertoire', run: () => go({ name: 'cleanup' }) },
+        { label: t('buildRepertoire'), testId: 'build-from-repertoire', run: () => go({ name: 'build' }) },
+      ]}
     >
       {(['white', 'black'] as Color[]).map((color) => {
         const mine = data.rows.filter((r) => r.color === color);

@@ -1,7 +1,7 @@
 node_modules
 dist
 src-tauri/target
-src-tauri/gen
+src-tauri/gen/schemas
 test-results
 playwright-report
 *.log
@@ -12,3 +12,10 @@ scripts/.cache
 
 # packages fetched with pnpm release:download
 dist/release
+
+# Python caches of scripts/
+__pycache__/
+# Android signing: the release key and its password live outside the repository and never go in
+*.jks
+*.keystore
+keystore.properties

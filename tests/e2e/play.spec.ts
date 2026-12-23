@@ -155,7 +155,7 @@ test('"Play on from here" from an opening page starts from that position, with i
   await importOpening(page, '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5', 'white');
   await page.getByTestId('nav-repertoire').click();
   await page.getByTestId('opening-card').first().locator('.card-main').click();
-  await page.getByTestId('tree-more').locator('summary').click(); // on an opening page the button is under "More"
+  await page.getByTestId('tree-more').click(); // on an opening page the button is under "More"
   await page.getByTestId('play-from-here').click();
   await expect(page.getByTestId('play-start-here')).toBeChecked();
   await page.getByTestId('play-color-white').click();

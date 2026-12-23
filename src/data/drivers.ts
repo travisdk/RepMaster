@@ -14,6 +14,9 @@ export async function openTauriDriver(): Promise<SqlDriver> {
     async select<T>(sql: string, params: SqlValue[] = []) {
       return (await db.select<T[]>(sql, params)) as T[];
     },
+    async close() {
+      await db.close();
+    },
   };
 }
 

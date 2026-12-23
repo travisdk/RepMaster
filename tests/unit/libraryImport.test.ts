@@ -5,6 +5,7 @@ import { LIBRARY_CHUNK, splitPgnGames, startNodeFor, summarizeGame } from '../..
 import { parseViewGame } from '../../src/core/gameViewer';
 import { Repos } from '../../src/data/repositories';
 import { OWN_PGN_FILE } from '../fixtures/masters';
+import { bigFile } from './bigPgn';
 import { memoryDb } from './nodeDriver';
 
 const NOW = 1_700_000_000_000;
@@ -14,10 +15,6 @@ beforeEach(async () => {
 });
 
 const noYield = async () => undefined;
-/** A file with n games; every game is the same short opening, so their positions overlap. */
-const bigFile = (n: number) =>
-  Array.from({ length: n }, (_, i) => `[Event "E${i}"]\n[White "Player ${i}"]\n[Black "Other"]\n[Date "${2000 + (i % 20)}.01.01"]\n[Result "1-0"]\n[Opening "Test ${i % 3}"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n`).join('\n');
-
 describe('importing a PGN file', () => {
   it('imports every readable game, and leaves out the broken one', async () => {
     const report = await importPgnFile(repos.library, 'Club', OWN_PGN_FILE + '\n[Event "Broken"]\n[White "Nobody"]\n\n1. Qz9 *\n', { now: () => NOW, yieldFn: noYield });
@@ -186,26 +183,6 @@ describe('reading a file in parts', () => {
     expect(report.skipped).toBe(1);
     expect(steps.at(-1)).toBe(4);
   });
-
-  it('a stream of 20,000 short games is imported without the whole text ever being in one string', async () => {
-    const n = 20_000;
-    let produced = 0;
-    let longest = 0;
-    async function* stream() {
-      for (let i = 0; i < n; i += 50) {
-        const chunk = bigFile(50).replace(/E\d+/g, () => `E${produced++}`);
-        longest = Math.max(longest, chunk.length);
-        yield chunk;
-      }
-    }
-    let progress = 0;
-    const report = await importPgnFile(repos.library, 'Stream', stream(), { now: () => NOW, yieldFn: noYield, onProgress: (p) => (progress = p.done) });
-    expect(report.imported).toBe(n);
-    expect(report.skipped).toBe(0);
-    expect(progress).toBe(n);
-    expect(longest).toBeLessThan(50_000); // each part is a small slice; the full text would be about 100x that
-    expect((await repos.library.imports())[0]!.games).toBe(n);
-  }, 120_000);
 
   it('an import from parts gives the same collection as from the whole text', async () => {
     const big = bigFile(LIBRARY_CHUNK * 2 + 3);

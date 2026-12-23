@@ -1,3 +1,4 @@
+import { materialBalance } from './material';
 import { playLine, playUci, scoreValue } from './engine';
 import type { Engine, EngineScore } from './engine';
 import { positionFromFen } from './chessutil';
@@ -32,16 +33,6 @@ export interface WhyResult {
   lossCp: number;
   /** The moves to play out: the user's move, then the opponent's best reply and a few more. */
   line: { ucis: string[]; sans: string[]; fens: string[] };
-}
-
-const VALUE: Record<string, number> = { pawn: 1, knight: 3, bishop: 3, rook: 5, queen: 9, king: 0 };
-
-/** Material of `color` minus material of the other side, in pawns. */
-export function materialBalance(fen: string, color: Color): number {
-  const board = positionFromFen(fen).board;
-  let sum = 0;
-  for (const [, piece] of board) sum += (piece.color === color ? 1 : -1) * (VALUE[piece.role] ?? 0);
-  return sum;
 }
 
 /** Number of castling rights `color` still has (0 to 2). */

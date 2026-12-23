@@ -1,3 +1,5 @@
+import { gameSource } from '../core/gameSource';
+import type { GameSource } from '../core/gameSource';
 import type { MoveNotation } from '../core/figurines';
 import { linesThrough, pruneBranch, subtreeIds } from '../core/branches';
 import { ecoQuery } from '../core/eco';
@@ -18,6 +20,7 @@ import { LEARN_PASSES_DEFAULT } from '../core/learnFlow';
 import type { Passes } from '../core/learnFlow';
 import type { ModelGamesResult, ModelGamesStore } from '../core/modelGames';
 import type { GamesTab } from '../core/importChoice';
+import type { Accent, BoardColors, Theme } from '../core/appearance';
 
 // ---------------------------------------------------------------- settings
 
@@ -26,7 +29,10 @@ export interface Settings {
   retention: number;
   sound: boolean;
   language: 'en' | 'da';
-  boardTheme: 'brown' | 'green' | 'blue' | 'grey';
+  /** Light, dark, or as the system is. */
+  theme: Theme;
+  accent: Accent;
+  boardColors: BoardColors;
   pieceSet: 'classic' | 'bold';
   /** How the piece letters in move notation are shown (see core/figurines.ts). */
   moveNotation: MoveNotation;
@@ -37,6 +43,10 @@ export interface Settings {
   tacticsLevel: number;
   /** Show the evaluation bar next to the board in Learn mode. */
   showEvalBar: boolean;
+  /** Tooltips when hovering over buttons. */
+  tooltips: boolean;
+  /** Show the captured pieces and the material difference beside every board. */
+  showCaptured: boolean;
   /** The player's level, as one of the presets of the repertoire builder. */
   playerLevel: 'beginner' | 'club' | 'strong' | 'expert';
   /** How thorough built and extended repertoires are (the share of opponents' replies covered). */
@@ -51,6 +61,8 @@ export interface Settings {
   excludedCollections: number[];
   /** Keep a collection of the user's own Lichess games up to date. 'ask': not asked yet. */
   lichessSync: 'ask' | 'on' | 'off';
+  /** Fetch new Chess.com games when the app starts (once a username has been fetched). */
+  chessComAuto: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -58,13 +70,17 @@ export const DEFAULT_SETTINGS: Settings = {
   retention: DEFAULT_RETENTION,
   sound: true,
   language: 'en',
-  boardTheme: 'green',
+  theme: 'light',
+  accent: 'green',
+  boardColors: 'standard',
   pieceSet: 'classic',
   moveNotation: 'letters',
   indexCurated: true,
   tacticsPerDay: TACTICS_PER_DAY_DEFAULT,
   tacticsLevel: TACTICS_START_LEVEL,
   showEvalBar: false,
+  tooltips: true,
+  showCaptured: true,
   playerLevel: 'club',
   buildCoverage: 'normal',
   levelChosen: false,
@@ -72,6 +88,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gamesTab: 'mine',
   excludedCollections: [],
   lichessSync: 'ask',
+  chessComAuto: true,
 };
 
 export class SettingsRepo {
@@ -86,6 +103,12 @@ export class SettingsRepo {
       } catch {
         /* keep default */
       }
+    }
+    // the board colours chosen before there were 'boardColors': brown and blue carry over, the rest is the standard board
+    if (!rows.some((r) => r.key === 'boardColors')) {
+      const old = rows.find((r) => r.key === 'boardTheme')?.value;
+      if (old === '"brown"') out.boardColors = 'brown';
+      else if (old === '"blue"') out.boardColors = 'blue';
     }
     // 'symbols' replaced the older 'outline' and 'filled' choices
     if (out.moveNotation !== 'letters') out.moveNotation = 'symbols';
@@ -700,8 +723,28 @@ export class OpeningRepo {
     return newId;
   }
 
-  async rename(id: number, name: string): Promise<void> {
+  /** `catalogOpeningId`: given when the new name is a catalog opening's, so the opening is placed there too. */
+  async rename(id: number, name: string, catalogOpeningId?: string | null): Promise<void> {
     await this.db.execute(`UPDATE user_opening SET name = ? WHERE id = ?`, [name, id]);
+    if (catalogOpeningId !== undefined) await this.db.execute(`UPDATE user_opening SET catalog_opening_id = ? WHERE id = ?`, [catalogOpeningId, id]);
+  }
+
+  /**
+   * Hand the cards, review history, learned lines and "stops here" marks of the moves in `idMap` (id in `from` -> id in
+   * `to`) over to another opening. The root has none of them.
+   */
+  async moveProgress(from: number, to: number, idMap: Map<number, number>): Promise<void> {
+    const tables: [string, string][] = [
+      ['review_card', 'node_idx'],
+      ['review_log', 'node_idx'],
+      ['learned_line', 'leaf_idx'],
+    ];
+    for (const [t, col] of tables) {
+      for (const [was, is] of idMap) {
+        if (was !== 0) await this.db.execute(`UPDATE ${t} SET user_opening_id = ?, ${col} = ? WHERE user_opening_id = ? AND ${col} = ?`, [to, is, from, was]);
+      }
+    }
+    await this.db.execute(`INSERT OR IGNORE INTO opening_stop (user_opening_id, pos_key) SELECT ?, pos_key FROM opening_stop WHERE user_opening_id = ?`, [to, from]);
   }
 
   async stats(now: number): Promise<Map<number, OpeningStats>> {
@@ -1212,6 +1255,8 @@ export interface LibraryGame {
   opening: string;
   /** ECO code, empty when the game has none. */
   eco: string;
+  /** The site the game was fetched from; not set for an imported PGN file. */
+  source?: GameSource;
 }
 export interface LibrarySearch {
   player?: string;
@@ -1279,8 +1324,11 @@ export class LibraryRepo {
     await this.db.execute(`DELETE FROM pgn_import WHERE id = ?`, [importId]);
   }
 
-  /** Which of these Lichess games the collection has had already (also those the user deleted: they do not come back). */
-  async knownLichessIds(importId: number, ids: string[]): Promise<Set<string>> {
+  /**
+   * Which of these games a fetched collection has had already (also those the user deleted: they do not come back). The table
+   * is named after Lichess, which came first; it holds the ids of Chess.com games too.
+   */
+  async knownGameIds(importId: number, ids: string[]): Promise<Set<string>> {
     const known = new Set<string>();
     for (let at = 0; at < ids.length; at += POSITION_ROWS_PER_INSERT) {
       const part = ids.slice(at, at + POSITION_ROWS_PER_INSERT);
@@ -1290,7 +1338,7 @@ export class LibraryRepo {
     return known;
   }
 
-  async addLichessIds(importId: number, ids: string[]): Promise<void> {
+  async addGameIds(importId: number, ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     await this.db.execute(`INSERT OR IGNORE INTO lichess_game (import_id, lichess_id) VALUES ${ids.map(() => '(?, ?)').join(', ')}`, ids.flatMap((id) => [importId, id]));
   }
@@ -1364,7 +1412,7 @@ export class LibraryRepo {
     }
     const left = excludeImportsSql('g.import_id', q.excludeImports);
     const rows = await this.db.select<Record<string, SqlValue>>(
-      `SELECT g.id, g.import_id, g.white, g.black, g.year, g.result, g.opening, g.eco FROM pgn_game g WHERE ${where.join(' AND ')}${left.sql} ORDER BY g.id DESC LIMIT ?`,
+      `SELECT g.id, g.import_id, g.white, g.black, g.year, g.result, g.opening, g.eco, (SELECT name FROM pgn_import WHERE id = g.import_id) AS collection FROM pgn_game g WHERE ${where.join(' AND ')}${left.sql} ORDER BY g.id DESC LIMIT ?`,
       [...args, ...left.args, limit],
     );
     return rows.map(toLibraryGame);
@@ -1374,12 +1422,18 @@ export class LibraryRepo {
   async gamesAtPosition(key: string, limit = 50, excludeImports: number[] = []): Promise<LibraryGame[]> {
     const left = excludeImportsSql('g.import_id', excludeImports);
     const rows = await this.db.select<Record<string, SqlValue>>(
-      `SELECT g.id, g.import_id, g.white, g.black, g.year, g.result, g.opening, g.eco
+      `SELECT g.id, g.import_id, g.white, g.black, g.year, g.result, g.opening, g.eco, (SELECT name FROM pgn_import WHERE id = g.import_id) AS collection
        FROM pgn_position p JOIN pgn_game g ON g.id = p.game_id
        WHERE p.fen = ? AND g.import_id IN (SELECT id FROM pgn_import WHERE status = 'done')${left.sql} ORDER BY g.id DESC LIMIT ?`,
       [key, ...left.args, limit],
     );
     return rows.map(toLibraryGame);
+  }
+
+  /** The name of the collection a game belongs to. */
+  async collectionOf(gameId: number): Promise<string | undefined> {
+    const rows = await this.db.select<{ name: string }>(`SELECT i.name FROM pgn_game g JOIN pgn_import i ON i.id = g.import_id WHERE g.id = ?`, [gameId]);
+    return rows[0]?.name;
   }
 
   async gamePgn(id: number): Promise<string | undefined> {
@@ -1398,6 +1452,7 @@ function toLibraryGame(r: Record<string, SqlValue>): LibraryGame {
     result: String(r.result),
     opening: String(r.opening),
     eco: String(r.eco ?? ''),
+    source: gameSource(String(r.collection ?? '')),
   };
 }
 

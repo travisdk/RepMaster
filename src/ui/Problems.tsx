@@ -4,6 +4,8 @@ import { Board } from './Board';
 import { Empty, Page } from './components';
 import { FoldText } from './FoldText';
 import { useAsync } from './hooks';
+import { Move } from './SanText';
+import { tip } from './tip';
 
 export function ProblemsPage() {
   const { repos, t, go, bump, version } = useApp();
@@ -34,7 +36,10 @@ export function ProblemsPage() {
                 <div className="problem-info">
                   <div className="card-title">{p.openingName}</div>
                   <div>
-                    <strong>{n.san}</strong> <span className="muted">· {t('failedTimes', { n: p.fails })}</span>
+                    <strong>
+                      <Move san={n.san} />
+                    </strong>{' '}
+                    <span className="muted">· {t('failedTimes', { n: p.fails })}</span>
                   </div>
                   {n.comment ? (
                     <FoldText key={`${p.openingId}-${p.nodeId}`} text={n.comment} className="comment-text" testId="problem-comment" toggleId="problem-comment-more" />
@@ -54,7 +59,7 @@ export function ProblemsPage() {
                       await repos.cards.resetFails(p.openingId, p.nodeId);
                       bump();
                     }}
-                  >
+                    {...tip(t('tipMarkFixed'))}>
                     {t('markFixed')}
                   </button>
                 </div>

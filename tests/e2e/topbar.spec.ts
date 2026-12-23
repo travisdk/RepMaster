@@ -48,11 +48,11 @@ for (const width of [1180, 1024]) {
       const active = await page.locator('header.topbar .nav-item.active').count();
       expect(active, `${name} is marked as the current screen`).toBeGreaterThan(0);
     }
-    // the gear is the last control before the window buttons, and shows when it is the current screen
+    // the gear is the last control, and shows when it is the current screen
     await page.getByTestId('nav-settings').click();
     await expect(page.getByTestId('nav-settings')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByTestId('nav-settings')).toHaveAttribute('aria-label', 'Settings');
-    await expect(page.getByTestId('nav-settings')).toHaveAttribute('title', 'Settings');
+    await expect(page.getByTestId('nav-settings')).toHaveAttribute('data-tip', 'Settings');
     await expectOneLine(page);
   });
 }

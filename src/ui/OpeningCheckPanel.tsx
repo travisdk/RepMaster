@@ -5,6 +5,9 @@ import { mergeLine } from '../core/mergeLine';
 import type { Color } from '../core/types';
 import { useApp } from './app';
 import { useAsync } from './hooks';
+import { Move, Moves, withMoves } from './SanText';
+import { Fragment } from 'react';
+import { tip } from './tip';
 
 /** The opening check after a game: where it left the user's repertoire, who left it, and what to do about it. */
 export function OpeningCheckPanel({ userColor, moves, preferred }: { userColor: Color; moves: readonly PlayedMoveRef[]; preferred?: number }) {
@@ -49,11 +52,28 @@ export function OpeningCheckPanel({ userColor, moves, preferred }: { userColor: 
       )}
       {data.kind === 'user' && (
         <>
-          <p data-testid="oc-text">{t('ocUser', { name: data.name, move: `${mv(data.ply)} ${data.played}`, expected: data.expected.map((e) => e.san).join(', ') })}</p>
+          <p data-testid="oc-text">{withMoves(
+              t,
+              'ocUser',
+              {
+                move: <Moves text={`${mv(data.ply)} ${data.played}`} />,
+                expected: (
+                  <>
+                    {data.expected.map((e, i) => (
+                      <Fragment key={e.uci}>
+                        {i > 0 && ', '}
+                        <Move san={e.san} />
+                      </Fragment>
+                    ))}
+                  </>
+                ),
+              },
+              { name: data.name },
+            )}</p>
           {done === 'card' ? (
             <p className="muted" role="status" data-testid="oc-done">{t('ocCardAdded')}</p>
           ) : (
-            <button className="btn primary" onClick={() => void extraCard(data)} data-testid="oc-card">
+            <button className="btn primary" onClick={() => void extraCard(data)} data-testid="oc-card" {...tip(t('tipOcCard'))}>
               {t('ocAddCard')}
             </button>
           )}
@@ -61,8 +81,8 @@ export function OpeningCheckPanel({ userColor, moves, preferred }: { userColor: 
       )}
       {data.kind === 'opponent' && (
         <>
-          <p data-testid="oc-text">{t('ocOpponent', { name: data.name, move: `${mv(data.ply)} ${data.played}` })}</p>
-          <button className="btn primary" onClick={() => void buildOn(data)} data-testid="oc-build">
+          <p data-testid="oc-text">{withMoves(t, 'ocOpponent', { move: <Moves text={`${mv(data.ply)} ${data.played}`} /> }, { name: data.name })}</p>
+          <button className="btn primary" onClick={() => void buildOn(data)} data-testid="oc-build" {...tip(t('tipOcBuild'))}>
             {t('extBuild')}
           </button>
         </>

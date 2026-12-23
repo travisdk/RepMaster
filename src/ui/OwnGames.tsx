@@ -8,7 +8,7 @@ const SHOWN = 10;
 const ASKED = 50;
 
 /** Does the user have an imported collection at all? The panels below only appear then. */
-function useHasCollection() {
+export function useHasCollection() {
   const { repos, version } = useApp();
   const imports = useAsync(() => repos.library.imports(), [version]);
   return imports.data !== undefined && imports.data.length > 0;
@@ -48,7 +48,7 @@ export function OwnGamesHere({ fen, always }: { fen: string; always?: boolean })
                   <span>
                     {g.white} – {g.black}
                   </span>
-                  <span className="muted small">{[g.year, g.result, g.eco, g.opening].filter(Boolean).join(' · ')}</span>
+                  <span className="muted small">{[g.source, g.year, g.result, g.eco, g.opening].filter(Boolean).join(' · ')}</span>
                 </button>
               </li>
             ))}

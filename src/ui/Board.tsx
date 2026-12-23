@@ -5,6 +5,8 @@ import type { DrawShape } from 'chessground/draw';
 import { useLayoutEffect, useRef } from 'react';
 import { destsOf, turnOf } from '../core/chessutil';
 import type { Shape } from '../core/types';
+import { useApp } from './app';
+import { CapturedRow } from './CapturedRow';
 
 export interface BoardProps {
   fen: string;
@@ -20,6 +22,8 @@ export interface BoardProps {
   className?: string;
   /** Static preview, no interaction and no coordinates. */
   mini?: boolean;
+  /** Rows of captured pieces above and below the board (when the setting is on). Off for the little boards. */
+  captured?: boolean;
   testId?: string;
   /** Change to force the board back to `fen` (e.g. after a rejected move). */
   nonce?: number;
@@ -30,7 +34,8 @@ export interface BoardProps {
 const BRUSH: Record<string, string> = { green: 'green', red: 'red', yellow: 'yellow', blue: 'blue' };
 
 /** Thin React wrapper around chessground. */
-export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, animate = true, className, mini, testId, nonce, check }: BoardProps) {
+export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, animate = true, className, mini, testId, nonce, check, captured = !mini }: BoardProps) {
+  const { settings } = useApp();
   const host = useRef<HTMLDivElement>(null);
   const cg = useRef<Api | null>(null);
   const lastNonce = useRef(nonce);
@@ -124,5 +129,14 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
     }
   }, [fen, orientation, lastMove, shapes, arrow, interactive, mini, nonce, check]);
 
-  return <div ref={host} className={`board ${className ?? ''}`} data-testid={testId} data-fen={fen} />;
+  const board = <div ref={host} className={`board ${className ?? ''}`} data-testid={testId} data-fen={fen} />;
+  if (!captured) return board;
+  // the side at the bottom of the board has its row below it, the other side above; flipping the board swaps them
+  return (
+    <div className="board-stack">
+      {settings.showCaptured && <CapturedRow fen={fen} side={orientation === 'white' ? 'black' : 'white'} />}
+      {board}
+      {settings.showCaptured && <CapturedRow fen={fen} side={orientation} />}
+    </div>
+  );
 }

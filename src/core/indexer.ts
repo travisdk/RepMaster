@@ -6,7 +6,7 @@ import {
   INDEXER_MAX_STUDIES_PER_AUTHOR,
   INDEXER_RATE_LIMIT_WAIT_MS,
 } from './config';
-import { isRateLimited } from './lichess';
+import { isOffline, isRateLimited } from './lichess';
 import type { LichessApi, StudyMeta } from './lichess';
 import { matchChapter } from './matching';
 import { buildTree, parseChapters } from './pgn';
@@ -129,14 +129,16 @@ export class Indexer {
    * Index everything the given authors have published. First every author's study list is refreshed (one cheap
    * request each), then pending studies are done one by one, those matching the opening in focus first.
    * A rate limit is waited out and the run carries on in the same session; only a long streak of them ends it.
+   * Without a connection the run ends at once and returns 'offline': nothing is marked as failed.
    */
-  async runAll(authors: string[]): Promise<void> {
+  async runAll(authors: string[]): Promise<'offline' | void> {
     for (const a of authors) {
       if (this.aborted) return;
       try {
         await this.untilNotLimited(() => this.syncAuthor(a));
       } catch (e) {
         if (isRateLimited(e)) return;
+        if (isOffline(e)) return 'offline';
         // other errors: skip this author, keep going
       }
     }
@@ -155,6 +157,7 @@ export class Indexer {
         await this.untilNotLimited(() => this.indexOne(next));
       } catch (e) {
         if (isRateLimited(e)) return; // rate limited again and again: stop until the next start
+        if (isOffline(e)) return 'offline';
         continue;
       }
       done++;
@@ -180,7 +183,7 @@ export class Indexer {
     try {
       await this.indexStudy(s);
     } catch (e) {
-      if (isRateLimited(e)) throw e;
+      if (isRateLimited(e) || isOffline(e)) throw e;
       await this.store.putStudy({ ...s, state: 'failed', attempts: s.attempts + 1 });
     }
     const after = await this.store.getStudy(s.id);
@@ -208,7 +211,7 @@ export class Indexer {
       try {
         await this.indexOne(s);
       } catch (e) {
-        if (isRateLimited(e)) throw e;
+        if (isRateLimited(e) || isOffline(e)) throw e;
       }
       done++;
     }

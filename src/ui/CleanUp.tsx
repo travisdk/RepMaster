@@ -6,6 +6,8 @@ import type { Conflict } from '../core/repertoireChoice';
 import type { OpeningTree } from '../core/types';
 import { chooseMoveIn } from '../data/builtRepertoire';
 import type { UserOpeningRow } from '../data/repositories';
+import { Move } from './SanText';
+import { tip } from './tip';
 
 interface Item {
   row: UserOpeningRow;
@@ -50,13 +52,15 @@ export function CleanUpPage({ id }: { id?: number }) {
                 <ul className="cleanup-options">
                   {item.conflict.options.map((o) => (
                     <li key={o.uci}>
-                      <strong>{o.san}</strong>{' '}
+                      <strong>
+                        <Move san={o.san} />
+                      </strong>{' '}
                       {o.chosen ? (
                         <span className="pill mine" data-testid="cleanup-chosen">
                           {t('cleanupChosen')}
                         </span>
                       ) : (
-                        <button className="btn" onClick={() => void choose(item, o.uci)} data-testid="cleanup-make-mine">
+                        <button className="btn" onClick={() => void choose(item, o.uci)} data-testid="cleanup-make-mine" {...tip(t('tipMakeMine'))}>
                           {t('makeMine')}
                         </button>
                       )}
