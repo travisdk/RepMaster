@@ -530,7 +530,8 @@ button .trash-icon { display: block; }
 button.danger:has(> .trash-icon) { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; }
 .icon-btn { padding: 0.45rem 0.6rem; line-height: 0; border-radius: 999px; }
 .icon-btn.active { background: var(--accent-soft); color: var(--accent-strong); }
-/* full screen and the gear belong together */
+/* the controls at the right end stand close together, so that the menu gets the room (also in a wide font) */
+.topbar nav ~ .btn { margin-left: calc(0.5rem - var(--bar-gap)); }
 .topbar .icon-btn + .icon-btn { margin-left: calc(0.3rem - var(--bar-gap)); }
 .nav-item { padding: 0.5rem 0.75rem; white-space: nowrap; }
 .topbar { --bar-pad: 2rem; --bar-gap: 1.5rem; }
@@ -839,7 +840,7 @@ p, .comment-text, .fold-text, .about-text, .explain-box, .game-comment { max-wid
   .settings .field-row { flex-wrap: wrap; gap: 0.5rem; }
   .settings select { max-width: 100%; min-width: 0; }
   .settings a { overflow-wrap: anywhere; }
-  .settings .segmented { flex-wrap: wrap; }
+  .settings .segmented { flex-wrap: wrap; max-width: 100%; }
 }
 /* the suggestion on the chosen side stands on the accent colour: give it a ground of its own */
 .segmented button.on .side-tag { background: var(--surface); color: var(--accent-strong); }

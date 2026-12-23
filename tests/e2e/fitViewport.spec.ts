@@ -39,7 +39,10 @@ async function expectFits(page: Page, ...ids: string[]) {
           const where = `${id}: ${Math.round(r.left)},${Math.round(r.top)} to ${Math.round(r.right)},${Math.round(r.bottom)} in ${vw} x ${vh}`;
           if (r.top < bar - 1 || r.left < -1 || r.right > vw + 1 || r.bottom > vh + 1) wrong.push(where);
           // nothing lies over its corners (an action line, a panel)
-          else if (![[0.1, 0.1], [0.9, 0.9], [0.5, 0.5]].every(([x, y]) => el.contains(document.elementFromPoint(r.left + r.width * x!, r.top + r.height * y!)))) wrong.push(`covered ${where}`);
+          else if (![[0.1, 0.1], [0.9, 0.9], [0.5, 0.5]].every(([x, y]) => el.contains(document.elementFromPoint(r.left + r.width * x!, r.top + r.height * y!)))) {
+            const over = document.elementFromPoint(r.left + r.width * 0.9, r.top + r.height * 0.9);
+            wrong.push(`covered ${where} (at the lower right corner: ${over?.tagName} ${over?.className})`);
+          }
         }
         return wrong;
       }, ids),
@@ -130,6 +133,9 @@ test('the replay of a master game: the way back is in the head, no "You play", t
   await page.getByTestId('an-masters').click();
   await page.getByTestId('masters-login-btn').click();
   await page.getByTestId('master-open').first().click();
+  // signed in for the first time, the app asks about the user's own games; on a phone the question lies over the controls until answered
+  await page.getByTestId('sync-no').click();
+  await expect(page.getByTestId('sync-prompt')).toHaveCount(0);
   await atEachSize(page, async (w) => {
     await expectFits(page, 'view-board', 'view-first', 'view-prev', 'view-next', 'view-last', 'master-back');
     await shot(page, `86-fit-replay-${w}`);
