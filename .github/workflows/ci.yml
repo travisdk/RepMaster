@@ -40,8 +40,31 @@ jobs:
         run: pnpm test
       - name: Slow unit tests
         run: pnpm test:slow
+      - name: Read the Playwright version
+        id: playwright
+        shell: bash
+        run: |
+          version=$(sed -n "s|^  '@playwright/test@\([^'(]*\).*|\1|p" pnpm-lock.yaml | head -n 1)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # the browsers are fetched only when the Playwright version changes
+      - name: Cache the Playwright browsers
+        id: browsers
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~\AppData\Local\ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ matrix.os }}-${{ steps.playwright.outputs.version }}
+      # the system packages are not part of the cache: they are installed every time
       - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps chromium webkit
+        shell: bash
+        env:
+          CACHED: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          if [ "$CACHED" = "true" ]; then
+            pnpm exec playwright install-deps chromium webkit
+          else
+            pnpm exec playwright install --with-deps chromium webkit
+          fi
       - name: End-to-end tests
         run: pnpm e2e
       - name: Keep the traces of a failed end-to-end run
