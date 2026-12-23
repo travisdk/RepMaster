@@ -108,9 +108,12 @@ kbd { font: 0.72em ui-monospace, monospace; background: rgba(127,127,127,0.18); 
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
 .page-title { min-width: 0; }
 .subtitle { color: var(--muted); margin-top: 0.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.page-back { display: block; font-size: 0.85rem; padding: 0; }
+/* The way back and the title keep a fixed distance: a font whose letters reach above their line (Segoe UI on Windows) must
+   not put the title over the link. The title's line is as high as such letters, and the link has room below it. */
+.page-back { display: block; font-size: 0.85rem; line-height: 1.4; padding: 0; margin: 0 0 0.25rem; }
+.page-head h1 { line-height: 1.35; margin: 0; }
 /* the buttons stand on the line of the title, also below the way back */
-.page-head:has(.page-back) .page-actions { margin-top: 1.2rem; }
+.page-head:has(.page-back) .page-actions { margin-top: 1.45rem; }
 .page-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 0.5rem; position: relative; }
 .page-measure { position: absolute; right: 0; visibility: hidden; pointer-events: none; width: 0; height: 0; overflow: hidden; display: flex; gap: 0.5rem; white-space: nowrap; }
 .page-measure > * { flex: none; }
@@ -245,19 +248,27 @@ button.card:hover { transform: translateY(-2px); }
 :root[data-board='brown'] .board cg-board, .swatch.board-brown { background-color: #ebdcc3; background-image: conic-gradient(#92704f 25%, transparent 0 50%, #92704f 0 75%, transparent 0); }
 :root[data-board='blue'] .board cg-board, .swatch.board-blue { background-color: #dce5ee; background-image: conic-gradient(#5f7f9e 25%, transparent 0 50%, #5f7f9e 0 75%, transparent 0); }
 .pieces-bold .board piece { filter: contrast(1.35) saturate(1.2) drop-shadow(0 1px 1px rgba(0,0,0,0.35)); }
-.board coords { color: rgba(0,0,0,0.55); }
+/* A coordinate has the opposite colour of the square it stands on, as on a printed board: --coord-on-light on a light
+   square and --coord-on-dark on a dark one, at least 3:1 against it (tests/unit/contrast.test.ts). They are the other
+   square's colour, except on the standard board, whose two squares are too close: a darker green, and white. */
+:root[data-board='standard'] { --coord-on-light: #69874a; --coord-on-dark: #ffffff; }
+:root[data-board='green'] { --coord-on-light: #5e8261; --coord-on-dark: #e6ecdc; }
+:root[data-board='brown'] { --coord-on-light: #92704f; --coord-on-dark: #ebdcc3; }
+:root[data-board='blue'] { --coord-on-light: #5f7f9e; --coord-on-dark: #dce5ee; }
 /* The letters and numbers follow the size of the board (cqw: a hundredth of its width; a square is 12.5). The library
    places them by fixed pixels, which on a small board puts them in the next square, or outside the board. Here each has
    an equal eighth of its edge: a number in the top left corner of its square, a letter in the bottom right one. */
 .board cg-container { container-type: inline-size; }
-.board coords { font-size: clamp(8px, 2.1cqw, 10px); line-height: 1.15; }
+.board coords { font-size: clamp(8px, 2.1cqw, 10px); font-weight: 700; line-height: 1.15; opacity: 1; }
 .board coords coord { flex: 1 1 0; min-width: 0; min-height: 0; box-sizing: border-box; }
 .board coords.files { left: 0; bottom: 0; height: auto; text-align: right; }
 .board coords.files coord { padding-right: 0.8cqw; }
 .board coords.ranks { left: 0.8cqw; top: 0; width: auto; }
 .board coords.ranks coord { transform: none; padding-top: 0.5cqw; }
-/* one dark colour for all of them: the library alternates with white, which cannot be read on the light squares */
-.board.cg-wrap coords.ranks coord, .board.cg-wrap coords.files coord { color: rgba(0,0,0,0.7); text-shadow: none; }
+/* the first label of each edge (1 on the left, a at the bottom) stands on a dark square when White is below, and on a
+   light one when Black is; from there they take turns. The library's own colours expect the numbers on the right. */
+.board.cg-wrap.orientation-white coords coord:nth-child(odd), .board.cg-wrap.orientation-black coords coord:nth-child(even) { color: var(--coord-on-dark); text-shadow: none; }
+.board.cg-wrap.orientation-white coords coord:nth-child(even), .board.cg-wrap.orientation-black coords coord:nth-child(odd) { color: var(--coord-on-light); text-shadow: none; }
 .swatches { display: flex; gap: 0.6rem; }
 .swatch { width: 3rem; height: 3rem; border-radius: 10px; border: 3px solid transparent; background-size: 50% 50%; padding: 0; }
 .swatch.accent-green { background: #2e5e4e; }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ACCENTS, resolveTheme } from '../../src/core/appearance';
+import { ACCENTS, BOARD_COLORS, resolveTheme } from '../../src/core/appearance';
 
 /** The colours are read from the style sheet itself, so what is checked here is what is shown. */
 const css = readFileSync(join(__dirname, '../../src/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -66,6 +66,19 @@ describe.each(['light', 'dark'] as const)('%s theme', (theme) => {
     for (const share of [0.14, 0.16]) pairs.push([`badge ${share}`, c('accent-strong'), mix(c('accent'), c('surface'), share)]);
 
     expect(pairs.filter(([, a, b]) => contrast(a, b) < 4.5).map(([name, a, b]) => `${name}: ${contrast(a, b).toFixed(2)}`)).toEqual([]);
+  });
+});
+
+describe.each(['light', 'dark'] as const)('board coordinates, %s theme', (theme) => {
+  it.each(BOARD_COLORS)('have a contrast of at least 3:1 with their square on the %s board', (board) => {
+    const dark = theme === 'dark' ? block(`:root[data-theme='dark'][data-board='${board}']`) : {};
+    const v = { ...block(`:root[data-board='${board}']`), ...dark };
+    // the squares, from the rule that paints the board: the light colour, and the dark one laid over it
+    const painted = css.match(new RegExp(`\\[data-board='${board}'\\] \\.board cg-board[^{]*\\{ background-color: (#\\w+); background-image: conic-gradient\\((#\\w+)`));
+    expect(painted, 'the rule that paints the board').not.toBeNull();
+    const [, light, darkSquare] = painted!;
+    for (const [name, square] of [['coord-on-light', light], ['coord-on-dark', darkSquare]] as const)
+      expect(contrast(rgb(v[name]!), rgb(square!)), name).toBeGreaterThanOrEqual(3);
   });
 });
 
