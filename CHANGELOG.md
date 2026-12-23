@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-beta.6
+
+- RepMaster is now also an Android app, delivered as a signed APK. All packages have a build provenance attestation.
+- The repertoire tree with set aside and delete, a focus view and a right-click menu; building from your own moves; line
+  overview and line picking for Drill; no duplicate openings on import or build.
+- Your own games from Chess.com. Captured pieces, dark theme and colours, tooltips, wider layouts.
+- Readable board coordinates, also on small boards.
+
 ## 1.0.0-beta.5
 
 - The Linux `.deb` and `.rpm` launcher entry points to the app icon with its full path, so the icon shows in the

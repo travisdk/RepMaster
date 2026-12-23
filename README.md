@@ -8,7 +8,7 @@ Chess repertoire trainer
 
 [![CI](https://github.com/travisdk/RepMaster/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/travisdk/RepMaster/actions/workflows/ci.yml)
 
-**Version 1.0 beta 5 · work in progress.** More features will be added along the way.
+**Version 1.0 beta 6 · work in progress.** More features will be added along the way.
 
 A free, open source chess opening trainer (Tauri 2 + React + TypeScript, AGPL-3.0).
 
@@ -190,7 +190,7 @@ The app suggests a short list of Lichess study authors (`src/data/curated-author
 ## Linux packages
 
 `pnpm tauri build` produces `.deb`, `.rpm`, an AppImage and a pacman package. **On Debian, Ubuntu and
-Linux Mint the `.deb` is recommended** (`sudo apt install ./repmaster_1.0.0-beta.5_amd64.deb`).
+Linux Mint the `.deb` is recommended** (`sudo apt install ./repmaster_1.0.0-beta.6_amd64.deb`).
 
 ### Which Linux versions
 
@@ -227,9 +227,9 @@ and builds `.deb`, `.rpm`, AppImage, a Windows installer (NSIS, `.exe`) and a si
 of them and a build provenance attestation for each. Nothing is released by the workflow; the files are kept as a workflow
 artifact for 30 days. Only the APK is signed, with the project's release key (see [Android](#android)).
 
-For the version 1.0.0-beta.5 the files are `repmaster_1.0.0-beta.5_amd64.deb`, `repmaster-1.0.0-beta.5-1.x86_64.rpm`,
-`repmaster_1.0.0-beta.5_amd64.AppImage`, `RepMaster_1.0.0-beta.5_x64-setup.exe` and `repmaster_1.0.0-beta.5_android.apk`. The version inside the `.deb` is
-`1.0.0~beta.5` and inside the `.rpm` `1.0.0~beta.5`, so both sort before 1.0.0. An MSI is not built: it allows only numeric
+For the version 1.0.0-beta.6 the files are `repmaster_1.0.0-beta.6_amd64.deb`, `repmaster-1.0.0-beta.6-1.x86_64.rpm`,
+`repmaster_1.0.0-beta.6_amd64.AppImage`, `RepMaster_1.0.0-beta.6_x64-setup.exe` and `repmaster_1.0.0-beta.6_android.apk`. The version inside the `.deb` is
+`1.0.0~beta.6` and inside the `.rpm` `1.0.0~beta.6`, so both sort before 1.0.0. An MSI is not built: it allows only numeric
 pre-release labels.
 
 ```
@@ -325,7 +325,7 @@ pnpm tauri android dev                                          # on a connected
 
 The project in `src-tauri/gen/android` was made with `pnpm tauri android init` and is committed, with these changes by hand:
 `MainActivity.kt` (safe areas, back, colour of the system bars), `AndroidManifest.xml` (only the internet permission, no cloud
-backup), `app/build.gradle.kts` (signing, and `versionCode` from the version: 1.0.0-beta.5 is 1000005, 1.0.0 is 1000099) and
+backup), `app/build.gradle.kts` (signing, and `versionCode` from the version: 1.0.0-beta.6 is 1000006, 1.0.0 is 1000099) and
 the icons (`pnpm tauri icon assets/logo/android-icon.json -o <folder>`, then copy `<folder>/android/*` to `app/src/main/res/`).
 
 The self-test of the bundled engine: `adb shell am start -a android.intent.action.VIEW -d dk.henrikjuhl.repmaster://selftest`;
