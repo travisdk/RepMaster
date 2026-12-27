@@ -256,12 +256,15 @@ describe('the migration on a database with existing data', () => {
     const db = await memoryDb(); // migrated to the latest
     await db.execute(`DELETE FROM meta WHERE key = 'schema_version'`);
     await db.execute(`DROP TABLE model_games`);
-    // back to the state before the ECO column, the synced games and the parked branches too: the four last migrations run on data that was already there
+    // back to the state before the ECO column, the synced games and the parked branches, synchronisation, sub-openings and the tables of "My mistakes" too: the seven last migrations run on data that was already there
     await db.execute(`DROP TABLE lichess_game`);
     await db.execute(`DROP INDEX pgn_game_eco`);
     await db.execute(`ALTER TABLE pgn_game DROP COLUMN eco`);
     await db.execute(`ALTER TABLE move_node DROP COLUMN parked`);
-    await db.execute(`INSERT INTO meta (key, value) VALUES ('schema_version', '${MIGRATIONS.length - 4}')`);
+    await db.execute(`DROP TRIGGER sync_apply_insert`); // it names the columns; migration 15 makes it again
+    await db.execute(`ALTER TABLE user_opening DROP COLUMN parent_uid`);
+    for (const table of ['user_opening', 'saved_analysis', 'played_game']) await db.execute(`ALTER TABLE ${table} DROP COLUMN uid`);
+    await db.execute(`INSERT INTO meta (key, value) VALUES ('schema_version', '${MIGRATIONS.length - 7}')`);
     await db.execute(`INSERT INTO settings (key, value) VALUES ('keep', '"me"')`);
     await migrate(db);
     expect((await db.select<{ value: string }>(`SELECT value FROM meta WHERE key = 'schema_version'`))[0]!.value).toBe(String(MIGRATIONS.length));

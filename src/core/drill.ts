@@ -248,6 +248,8 @@ export function isSetAsideMove(tree: OpeningTree, nodeId: number, san: string): 
   return setAsideMoves(tree, nodeId).some((n) => sameMove(san, n.san));
 }
 
+const questionKey = (openingId: number, nodeId: number) => `${openingId}:${nodeId}`;
+
 /** Pure state machine for one drill session. The UI feeds it moves and reads the next step. */
 export class DrillSession {
   private itemIdx = 0;
@@ -255,13 +257,13 @@ export class DrillSession {
   private revealed = false;
   private wrongAttempts = 0;
   private hintUsed = false;
-  /** Nodes already graded in this session. */
-  private answered = new Set<number>();
+  /** Moves already answered in this session, as `questionKey`: node numbers repeat from opening to opening. */
+  private answered = new Set<string>();
   readonly records: ReviewRecord[] = [];
   private askedTotal: number;
   private askedDone = 0;
   /** Nodes whose first answer has been graded: later answers in this session (relearning) are not graded. */
-  private graded = new Set<number>();
+  private graded = new Set<string>();
   /** Missed questions that come back later in this session. */
   private queue = new RelearnQueue<DrillItem>();
 
@@ -326,7 +328,7 @@ export class DrillSession {
       }
       const node = tree.nodes[nodeId]!;
       // A move already answered in this session (as another line's question) is not asked again, unless it is a relearn.
-      if (item.ask.has(nodeId) && (item.relearn || this.revealed || !this.answered.has(nodeId))) return { kind: 'ask', node, openingId: item.openingId, revealed: this.revealed };
+      if (item.ask.has(nodeId) && (item.relearn || this.revealed || !this.answered.has(questionKey(item.openingId, nodeId)))) return { kind: 'ask', node, openingId: item.openingId, revealed: this.revealed };
       return { kind: 'auto', node, openingId: item.openingId };
     }
   }
@@ -390,9 +392,10 @@ export class DrillSession {
 
   /** Grade one node on this question's timing and hints. Nodes without a card (not trained) are not graded. */
   private grade(opening: DrillOpening, nodeId: number, elapsedMs: number, now: number): ReviewRecord | undefined {
-    this.answered.add(nodeId);
-    if (this.graded.has(nodeId)) return undefined; // only the first answer of a session is graded (FSRS)
-    this.graded.add(nodeId);
+    const key = questionKey(opening.id, nodeId);
+    this.answered.add(key);
+    if (this.graded.has(key)) return undefined; // only the first answer of a session is graded (FSRS)
+    this.graded.add(key);
     const card = opening.cards.get(nodeId);
     if (!card) return undefined;
     const rating = gradeAnswer({ wrongAttempts: this.wrongAttempts, hintUsed: this.hintUsed, elapsedMs });
@@ -421,7 +424,7 @@ export class DrillSession {
   /** A miss: the question is asked again later in this session. False when it has been missed too often (let go). */
   private queueAgain(opening: DrillOpening, nodeId: number): boolean {
     const item: DrillItem = { openingId: opening.id, nodes: pathTo(opening.tree, nodeId), ask: new Set([nodeId]), reviews: 0, fresh: 0, relearn: true };
-    return this.queue.miss(`${opening.id}:${nodeId}`, this.askedDone, item);
+    return this.queue.miss(questionKey(opening.id, nodeId), this.askedDone, item);
   }
 
   private finishQuestion() {
@@ -440,7 +443,7 @@ export class DrillSession {
       if (i < this.itemIdx) return;
       item.nodes.forEach((n, k) => {
         if (i === this.itemIdx && k < this.nodeIdx) return;
-        if (item.ask.has(n) && (item.relearn || !this.answered.has(n))) total++;
+        if (item.ask.has(n) && (item.relearn || !this.answered.has(questionKey(item.openingId, n)))) total++;
       });
     });
     this.askedTotal = total;

@@ -11,6 +11,9 @@ import { buildCatalog, parseTsv } from './core/catalog';
 import { openDriver } from './data/drivers';
 import { runEngineSelftestIfRequested } from './data/selftest';
 import { Repos } from './data/repositories';
+import { appSecrets } from './data/secrets';
+import { finishRestore, moveSecretsOut, secretVault } from './data/vault';
+import { isTauri } from './data/drivers';
 import { EXPLORER_CACHE_DAYS } from './core/explorer';
 import { migrate } from './data/schema';
 import { LogoMark } from './ui/LogoMark';
@@ -36,6 +39,16 @@ async function boot() {
   const db = await openDriver();
   await migrate(db);
   const repos = new Repos(db);
+  let restored = false;
+  if (isTauri()) {
+    const vault = secretVault(repos);
+    try {
+      restored = await finishRestore(db, vault, appSecrets(repos));
+      await moveSecretsOut(db, vault);
+    } catch (e) {
+      console.error('Could not tidy up the sign-ins', e); // never stops the app; a backup tries again
+    }
+  }
   // old explorer answers are never read again after 30 days; drop them so the file does not grow for ever
   void repos.explorerCache.purgeOlderThan(Date.now() - EXPLORER_CACHE_DAYS * 86_400_000).catch(() => undefined);
   const settings = await repos.settings.load();
@@ -43,7 +56,7 @@ async function boot() {
   const catalog = buildCatalog([a, b, c, d, e].flatMap(parseTsv));
   root.render(
     <StrictMode>
-      <App repos={repos} catalog={catalog} initial={settings} />
+      <App repos={repos} catalog={catalog} initial={settings} restored={restored} />
     </StrictMode>,
   );
 }

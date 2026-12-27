@@ -11,6 +11,8 @@ import type { AnalyseOptions, Analysis, Engine } from './core/engine';
 import { sharedEngine } from './data/stockfishWorker';
 import { createAuth } from './data/authEnv';
 import { createHttp } from './data/http';
+import { resumableHttp } from './core/resume';
+import { useAppLife, useAway } from './ui/appLife';
 import { Repos } from './data/repositories';
 import type { Settings } from './data/repositories';
 import { bundledCurated } from './data/curatedBundled';
@@ -18,6 +20,8 @@ import { makeT } from './i18n';
 import { useChessComSync } from './ui/chessComSync';
 import { GameSyncPrompt, useGameSync } from './ui/gameSync';
 import { TopNav } from './ui/TopNav';
+import { useLanSync } from './ui/lanSync';
+import type { TestLan } from './data/lanSync';
 import { ECO_BACKFILL_KEY, backfillEco } from './core/libraryImport';
 import { FullscreenButton } from './ui/FullscreenButton';
 import { LogoMark } from './ui/LogoMark';
@@ -42,12 +46,16 @@ interface TestConfig {
   explorerDelayMs?: number;
   /** Pretend the browser sign-in succeeded (no real Lichess in tests). */
   fakeLogin?: boolean;
+  /** Sync between devices with the other one played by the test (see data/lanSync.ts). */
+  lan?: TestLan;
   /** Replace the chess engine with a scripted one (deterministic end-to-end tests). */
   engineMock?: (fen: string, opts?: AnalyseOptions) => Analysis;
 }
 const testConfig = (): TestConfig | undefined => (window as unknown as { __REPMASTER_TEST__?: TestConfig }).__REPMASTER_TEST__;
 
-export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalog; initial: Settings }) {
+export function App({ repos, catalog, initial, restored = false }: { repos: Repos; catalog: Catalog; initial: Settings; restored?: boolean }) {
+  /** The receipt of a restore, until it is closed. */
+  const [restoreReceipt, setRestoreReceipt] = useState(restored);
   const [settings, setSettings] = useState(initial);
   const [stack, setStack] = useState<Route[]>([{ name: 'home' }]);
   const [version, setVersion] = useState(0);
@@ -56,7 +64,9 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
   const [indexPhase, setIndexPhase] = useState<IndexPhase>('waiting');
   const focusRef = useRef<string[] | undefined>(undefined);
   const setIndexFocus = useCallback((path: string[] | undefined) => void (focusRef.current = path), []);
-  const http = useMemo(() => createHttp(), []);
+  const life = useAppLife();
+  const away = useAway(life);
+  const http = useMemo(() => resumableHttp(createHttp(), life), [life]);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const auth = useMemo(() => createAuth(repos, http, () => settingsRef.current.language, !!testConfig()?.fakeLogin), [repos, http]);
@@ -160,14 +170,11 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
     let stopWaiting = () => {};
     const tryAgainLater = () => {
       const again = () => setReindexKey((k) => k + 1);
-      const front = () => void (document.visibilityState === 'visible' && again());
+      const off = life.on((e) => e === 'resume' && again());
       const later = setTimeout(again, OFFLINE_RETRY_MS);
-      window.addEventListener('online', again);
-      document.addEventListener('visibilitychange', front);
       stopWaiting = () => {
         clearTimeout(later);
-        window.removeEventListener('online', again);
-        document.removeEventListener('visibilitychange', front);
+        off();
       };
     };
     // New studies show up on the page as they are found, but at most a few times a second
@@ -178,6 +185,7 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
         if (!signal.aborted) setVersion((v) => v + 1);
       }, 800);
     };
+    const before = life.interruptions;
     setIndexPhase('waiting');
     const timer = setTimeout(async () => {
       setIndexPhase('running');
@@ -195,7 +203,11 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
           delayMs: testConfig()?.indexerDelayMs,
           rateLimitWaitMs: testConfig()?.rateLimitWaitMs,
         });
-        if ((await indexer.runAll(names)) === 'offline' && !signal.aborted) tryAgainLater();
+        if ((await indexer.runAll(names)) === 'offline' && !signal.aborted) {
+          // cut off by the app being away: go on as soon as it is back; the studies done are not done again
+          if (life.interruptions !== before) void life.back(signal).then(() => !signal.aborted && setReindexKey((k) => k + 1));
+          else tryAgainLater();
+        }
       } catch {
         /* offline: try again next start */
       } finally {
@@ -212,9 +224,10 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
       clearTimeout(bumpTimer);
       stopWaiting();
     };
-  }, [api, catalog, repos, reindexKey, settings.indexCurated]);
+  }, [api, catalog, repos, life, reindexKey, settings.indexCurated]);
 
   const gameSync = useGameSync({
+    life,
     repos,
     api,
     catalog,
@@ -227,6 +240,7 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
   });
 
   const chessCom = useChessComSync({
+    life,
     repos,
     http,
     catalog,
@@ -236,7 +250,14 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
     rateWaitMs: testConfig()?.rateLimitWaitMs,
   });
 
-  const ctx: AppCtx = { chessCom, gameSync, repos, catalog, settings, setSetting, t, api, http, engine, makeExplorer, auth, authState, route, go, back, version, bump, indexing, indexPhase, setIndexFocus, reindex };
+  // a sync may also have brought new training settings
+  const synced = useCallback(() => {
+    void repos.settings.load().then(setSettings);
+    bump();
+  }, [repos, bump]);
+  const lan = useLanSync({ repos, life, test: testConfig()?.lan, changed: synced });
+
+  const ctx: AppCtx = { away, life, lan, chessCom, gameSync, repos, catalog, settings, setSetting, t, api, http, engine, makeExplorer, auth, authState, route, go, back, version, bump, indexing, indexPhase, setIndexFocus, reindex };
   return (
     <AppContext.Provider value={ctx}>
       <div className={`app pieces-${settings.pieceSet}`}>
@@ -262,6 +283,14 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
         </header>
         <Tooltips enabled={settings.tooltips} />
         <GameSyncPrompt />
+        {restoreReceipt && (
+          <div className="panel restored-notice" role="status" data-testid="restored-notice">
+            <span>{t('restoreDone')}</span>
+            <button className="btn ghost small" onClick={() => setRestoreReceipt(false)}>
+              {t('close')}
+            </button>
+          </div>
+        )}
         {pages.map((p) => (
           // each page sees its own address, also while another one is on screen; the page on screen sees the address it was opened at
           <AppContext.Provider key={p.key} value={{ ...ctx, route: p.key === currentKey ? route : p.route }}>
@@ -273,17 +302,17 @@ export function App({ repos, catalog, initial }: { repos: Repos; catalog: Catalo
         <footer className="statusbar" aria-live="polite">
           {gameSync.running && (
             <span className="indexing" data-testid="syncing">
-              <span className="spinner" aria-hidden /> {t('syncRunning', { n: gameSync.added })}
+              <span className="spinner" aria-hidden /> {gameSync.paused || away ? t('workPaused') : t('syncRunning', { n: gameSync.added })}
             </span>
           )}
           {chessCom.running && (
             <span className="indexing" data-testid="syncing-chesscom">
-              <span className="spinner" aria-hidden /> {chessCom.progress ? t('chessComRunning', { m: chessCom.progress.month, total: chessCom.progress.months, n: chessCom.progress.added }) : t('chessComStarting')}
+              <span className="spinner" aria-hidden /> {chessCom.paused || away ? t('workPaused') : chessCom.progress ? t('chessComRunning', { m: chessCom.progress.month, total: chessCom.progress.months, n: chessCom.progress.added }) : t('chessComStarting')}
             </span>
           )}
           {indexing && indexing.total > 0 && (
             <span className="indexing" data-testid="indexing">
-              <span className="spinner" aria-hidden /> {t('indexing', { a: indexing.done, b: indexing.total, author: indexing.author })}
+              <span className="spinner" aria-hidden /> {away ? t('workPaused') : t('indexing', { a: indexing.done, b: indexing.total, author: indexing.author })}
             </span>
           )}
         </footer>

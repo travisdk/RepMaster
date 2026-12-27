@@ -10,9 +10,10 @@ export type Route =
   | { name: 'opening'; id: number; switchColor?: boolean }
   /** Import. `prefill` opens the repertoire import with that text; `kind` picks the card (repertoire is the default). */
   | { name: 'add'; prefill?: string; kind?: ImportKind }
-  | { name: 'learn'; id: number; focusNode?: number }
+  /** `family`: learning "All" of a parent opening; the lesson names the sub-opening it is in and goes on to the next. */
+  | { name: 'learn'; id: number; focusNode?: number; family?: number }
   /** `free`: go on past today's limit for new moves ("continue anyway"). `practice`: every move, due or not. */
-  | { name: 'drill'; ids?: number[]; free?: boolean; practice?: boolean; onlyNodes?: number[] }
+  | { name: 'drill'; ids?: number[]; free?: boolean; practice?: boolean; onlyNodes?: number[]; only?: [opening: number, node: number][] }
   /** Tactics puzzles from an opening: a catalog path with a colour, or one of the user's own openings. */
   | { name: 'tactics'; path?: string[]; color?: Color; openingId?: number }
   /** The guide that builds a repertoire from what is played; path and colour prefill the first step. */
@@ -41,4 +42,6 @@ export type Route =
   /** One game from the user's own PGN collection, replayed; starts at `fen` when given. */
   | { name: 'libraryGame'; id: number; fen?: string }
   | { name: 'problems' }
+  /** "My mistakes": repeated mistakes in the user's own games; from an opening, that opening is chosen. */
+  | { name: 'mistakes'; openingId?: number }
   | { name: 'settings' };

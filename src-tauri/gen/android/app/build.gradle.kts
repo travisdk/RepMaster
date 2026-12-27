@@ -42,7 +42,9 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "dk.henrikjuhl.repmaster"
         minSdk = 24
-        targetSdk = 37
+        // 36, not 37: from target 37 on, Android 17 asks for a permission of its own (ACCESS_LOCAL_NETWORK) before an app
+        // may reach the computer it syncs with. With target 36 the internet permission is enough (see docs/sync.md).
+        targetSdk = 36
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0.0")
         versionCode = versionCodeOf(versionName!!)
     }

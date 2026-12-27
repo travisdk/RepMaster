@@ -228,9 +228,9 @@ export async function continueAfterImport(page: Page) {
   if (await receipt.isVisible()) await receipt.click();
 }
 
-/** Choose the side in the import question ("Which side do you want to play?"); the first question when there are several chapters. */
+/** Choose the side in the import question ("Which side do you want to play?"), for all chapters when there are several. */
 export async function chooseSide(page: Page, color: 'white' | 'black') {
-  await page.getByTestId(`side-${color}`).first().click();
+  await page.getByTestId(`side-${color}`).or(page.getByTestId(`all-${color}`)).click();
 }
 
 /** In Learn: wait until it is the user's turn and play the move the app asks for (read from the page, so the test needs no move lists). */

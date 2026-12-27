@@ -12,7 +12,7 @@ import { isStillSearching } from '../core/priority';
 import type { ExplorerResult } from '../core/lichess';
 import { parseChapters } from '../core/pgn';
 import { commitImport, planImport, prepareCandidates } from '../data/importer';
-import type { ClashChoice, ImportResult, PlannedOpening } from '../data/importer';
+import type { ClashChoice, Resolution, ImportResult, PlannedOpening } from '../data/importer';
 import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
 import type { ClashItem } from './sameOpeningUi';
 import type { StoredChapter } from '../data/repositories';
@@ -138,12 +138,12 @@ export function GroupPage({ path }: { path: string[] }) {
 }
 
 function ChaptersSection({ path, title, color }: { path: string[]; title: string; color: Color }) {
-  const { catalog, repos, t, go, version, bump, indexing, indexPhase } = useApp();
+  const { away, catalog, repos, t, go, version, bump, indexing, indexPhase } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
   /** After a study is added: how many positions have several moves for the user (the notice is shown first). */
   const [notice, setNotice] = useState<{ next: number; count: number } | undefined>();
   /** The study is the same opening as one the user has: the user chooses before anything is saved. */
-  const [clash, setClash] = useState<{ planned: PlannedOpening[]; choices: Record<number, ClashChoice | undefined> } | undefined>();
+  const [clash, setClash] = useState<{ planned: PlannedOpening[]; choices: Record<number, ClashChoice | undefined>; resolutions: Record<number, Resolution | undefined> } | undefined>();
   /** Lines were added to an opening the user has: the receipt comes first. */
   const [merged, setMerged] = useState<{ result: ImportResult; next: number } | undefined>();
 
@@ -161,7 +161,7 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
       const cands = forceColor(prepareCandidates(catalog, parsed), color);
       const planned = await planImport(repos, catalog, cands, { kind: 'chapter', studyId: ch.studyId, studyTitle: ch.studyTitle, author: ch.author });
       if (planned.some((p) => p.twin)) {
-        setClash({ planned, choices: {} });
+        setClash({ planned, choices: {}, resolutions: {} });
         return;
       }
       await saveImport(planned, []);
@@ -170,31 +170,34 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
     }
   }
 
-  async function saveImport(planned: PlannedOpening[], choices: (ClashChoice | undefined)[]) {
-    const result = await commitImport(repos, planned, choices, Date.now());
+  async function saveImport(planned: PlannedOpening[], choices: (ClashChoice | undefined)[], resolutions: (Resolution | undefined)[] = []) {
+    const result = await commitImport(repos, planned, choices, Date.now(), { catalog, resolutions });
     bump();
     const next = result.ids[0];
     if (next === undefined) return;
-    if (result.merged.length > 0) setMerged({ result, next });
+    if (result.merged.length + result.subs.length > 0) setMerged({ result, next });
     else if (result.alternatives > 0) setNotice({ next, count: result.alternatives });
     else go({ name: 'learn', id: next });
   }
 
   if (clash) {
-    const items: ClashItem[] = clash.planned.flatMap((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship }] : []));
+    const items: ClashItem[] = clash.planned.flatMap((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship, conflicts: p.twin.conflicts, subName: p.twin.subName, parentName: p.twin.parentName }] : []));
     return (
       <section aria-labelledby="studies-h">
         <h2 id="studies-h">{t('dupTitle')}</h2>
         <DuplicateChoice
           items={items}
           choices={clash.choices}
+          resolutions={clash.resolutions}
           onChoose={(index, choice) => setClash((c) => c && { ...c, choices: { ...c.choices, [index]: choice } })}
+          onResolve={(index, resolution) => setClash((c) => c && { ...c, resolutions: { ...c.resolutions, [index]: resolution } })}
           onConfirm={() => {
             const c = clash;
             setClash(undefined);
             void saveImport(
               c.planned,
               c.planned.map((_, i) => c.choices[i]),
+              c.planned.map((_, i) => c.resolutions[i]),
             );
           }}
           onCancel={() => setClash(undefined)}
@@ -209,6 +212,7 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
         <h2 id="studies-h">{t('mergeReceiptTitle')}</h2>
         <MergeReceipt
           results={merged.result.merged.map((m) => ({ name: m.name, result: m.result }))}
+          subs={merged.result.subs}
           onContinue={() => {
             const m = merged;
             setMerged(undefined);
@@ -229,7 +233,9 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
       {searching && (
         <p className="muted small searching" role="status" data-testid="group-indexing">
           <span className="spinner" aria-hidden />{' '}
-          {indexing && indexing.total > 0 && indexing.author
+          {away
+            ? t('workPaused')
+            : indexing && indexing.total > 0 && indexing.author
             ? t('indexing', { a: indexing.done, b: indexing.total, author: indexing.author })
             : t('stillIndexing')}
         </p>

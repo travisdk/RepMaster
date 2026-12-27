@@ -28,6 +28,7 @@ const SCREEN_ITEM: Record<Route['name'], NavName | 'settings'> = {
   masters: 'games',
   masterGame: 'games',
   libraryGame: 'games',
+  mistakes: 'games',
   add: 'add',
   problems: 'problems',
   settings: 'settings',

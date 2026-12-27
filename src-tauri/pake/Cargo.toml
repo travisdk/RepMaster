@@ -1,0 +1,10 @@
+[package]
+name = "repmaster-pake"
+version = "0.0.0"
+description = "SPAKE2 for pairing two of the user's own devices"
+license = "AGPL-3.0-only"
+edition = "2021"
+publish = false
+
+[dependencies]
+spake2 = "0.4"

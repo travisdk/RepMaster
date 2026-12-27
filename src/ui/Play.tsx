@@ -182,7 +182,7 @@ export async function makeSetup(repos: ReturnType<typeof useApp>['repos'], route
 
 function SetupScreen({ route, prefs, onPrefs, onStart }: { route: PlayRoute; prefs: Prefs; onPrefs: (p: Prefs) => void; onStart: (s: Setup) => void }) {
   const { repos, t, go, version, authState } = useApp();
-  const openings = useAsync(() => repos.openings.list(), [version]);
+  const openings = useAsync(async () => (await repos.openings.list()).filter((r) => r.sourceKind !== 'group'), [version]);
   const games = useAsync(() => repos.games.list(), [version]);
   const unfinished = (games.data ?? []).filter((g) => g.status === 'ongoing');
   const [error, setError] = useState(false);
@@ -533,7 +533,7 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game, hints, deviationPly]);
 
-  const hintShape = hint && hint.fen === fen ? [{ orig: hint.orig, dest: hint.dest, color: 'green' as const }] : undefined;
+  const hintShape = hint && hint.fen === fen ? [{ orig: hint.orig, dest: hint.dest, role: 'main' as const }] : undefined;
   const status = over ? 'over' : myTurn ? 'mine' : 'thinking';
   const won = game.end?.winner === me;
   const checkNow = !!last && /[+#]/.test(last.san);

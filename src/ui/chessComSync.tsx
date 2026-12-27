@@ -7,7 +7,10 @@ import { APP_NAME } from '../core/config';
 import type { HttpClient } from '../core/lichess';
 import { SyncCollectionRemoved } from '../core/lichessGames';
 import type { Repos } from '../data/repositories';
+import { resumably } from '../core/resume';
+import type { AppLife } from '../core/resume';
 import { useApp } from './app';
+import { keepScreenOn } from './keepScreenOn';
 import { useAsync } from './hooks';
 
 /** Chess.com asks for a way to reach the maker of a program. */
@@ -17,6 +20,8 @@ export type ChessComProblem = 'notFound' | 'rateLimit' | 'failed';
 
 interface Status {
   running: boolean;
+  /** Cut off by the app being away; goes on when it is back. */
+  paused?: boolean;
   progress?: ChessComProgress;
   problem?: ChessComProblem;
 }
@@ -29,6 +34,7 @@ export interface ChessComSync extends Status {
 }
 
 interface Deps {
+  life: AppLife;
   repos: Repos;
   http: HttpClient;
   catalog: Catalog;
@@ -53,27 +59,46 @@ export function useChessComSync(d: Deps): ChessComSync {
   }, []);
 
   const fetch = useCallback(
-    (username: string) => {
+    (username: string, asked = true) => {
       stop();
       const mine = { aborted: false };
       signal.current = mine;
       queue.current = queue.current.then(async () => {
-        const { repos, catalog } = deps.current;
+        const { life, repos, catalog } = deps.current;
         if (mine.aborted) return;
         busy.current = true;
         setStatus({ running: true });
         let problem: ChessComProblem | undefined;
+        let release = asked ? keepScreenOn() : undefined;
+        // the months and games of the runs that were cut off, so the count goes on from there
+        const earlier = { months: 0, added: 0 };
+        let last: ChessComProgress | undefined;
         try {
-          await syncChessComGames({
-            api,
-            store: repos.library,
-            catalog,
-            username,
-            state: (await repos.settings.getRaw(CHESSCOM_SYNC_KEY)) as ChessComSyncState | undefined,
-            saveState: (s) => repos.settings.setRaw(CHESSCOM_SYNC_KEY, s),
-            signal: mine,
-            onProgress: (progress) => setStatus({ running: true, progress }),
-          });
+          await resumably(
+            life,
+            mine,
+            async () => {
+              if (last) Object.assign(earlier, { months: last.month - 1, added: last.added });
+              await syncChessComGames({
+                api,
+                store: repos.library,
+                catalog,
+                username,
+                state: (await repos.settings.getRaw(CHESSCOM_SYNC_KEY)) as ChessComSyncState | undefined,
+                saveState: (s) => repos.settings.setRaw(CHESSCOM_SYNC_KEY, s),
+                signal: mine,
+                onProgress: (p) => {
+                  last = { month: earlier.months + p.month, months: earlier.months + p.months, added: earlier.added + p.added };
+                  setStatus({ running: true, progress: last });
+                },
+              });
+            },
+            (paused) => {
+              release?.();
+              release = asked && !paused ? keepScreenOn() : undefined;
+              setStatus({ running: true, progress: last, paused });
+            },
+          );
         } catch (e) {
           if (e instanceof SyncCollectionRemoved) await repos.settings.deleteRaw(CHESSCOM_SYNC_KEY);
           else {
@@ -82,6 +107,7 @@ export function useChessComSync(d: Deps): ChessComSync {
             console.warn('Sync of Chess.com games failed', e);
           }
         }
+        release?.();
         busy.current = false;
         setStatus({ running: false, problem });
         deps.current.bump();
@@ -98,7 +124,7 @@ export function useChessComSync(d: Deps): ChessComSync {
       if (!state || busy.current) return;
       // a collection removed since last time means the user does not want the games any more
       if (!(await repos.library.imports()).some((i) => i.id === state.importId)) await repos.settings.deleteRaw(CHESSCOM_SYNC_KEY);
-      else fetch(state.username);
+      else fetch(state.username, false);
     }, d.startDelayMs);
     return () => clearTimeout(timer);
   }, [d.auto, d.startDelayMs, fetch]);
@@ -119,8 +145,9 @@ export function useChessComSync(d: Deps): ChessComSync {
 
 /** "Fetching month 3 of 14 … 25 new", or a plain line while the months are being looked up. */
 export function useChessComRunning(): string {
-  const { t, chessCom } = useApp();
+  const { t, chessCom, away } = useApp();
   const p = chessCom.progress;
+  if (chessCom.paused || away) return t('workPaused');
   return p ? t('chessComRunning', { m: p.month, total: p.months, n: p.added }) : t('chessComStarting');
 }
 

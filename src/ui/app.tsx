@@ -1,4 +1,6 @@
+import type { AppLife } from '../core/resume';
 import type { ChessComSync } from './chessComSync';
+import type { LanSync } from './lanSync';
 import type { GameSync } from './gameSync';
 import { createContext, useContext } from 'react';
 import type { Catalog } from '../core/catalog';
@@ -14,7 +16,12 @@ import type { Route } from './routes';
 
 export interface AppCtx {
   gameSync: GameSync;
+  /** The app is in the background (or without a network): long work stands still. */
+  away: boolean;
+  life: AppLife;
   chessCom: ChessComSync;
+  /** Sync between the user's own devices; undefined where there is none (web demo, browser). */
+  lan: LanSync | undefined;
   repos: Repos;
   catalog: Catalog;
   settings: Settings;

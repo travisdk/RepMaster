@@ -1,4 +1,8 @@
 import type { MetaStore, SecretStore } from '../core/auth';
+import { isTauri } from './drivers';
+import { isAndroidApp } from './platform';
+import type { Repos } from './repositories';
+import { secretVault } from './vault';
 
 /**
  * Keychain first; if it is missing or broken (no Secret Service running, say) the secret lives in
@@ -60,3 +64,17 @@ export class FallbackSecretStore implements SecretStore {
     await this.fallback.delete(this.prefix + key);
   }
 }
+
+const invoke = async <T>(cmd: string, args: Record<string, unknown>) => (await import('@tauri-apps/api/core')).invoke<T>(cmd, args);
+
+const keychain: Pick<SecretStore, 'get' | 'set' | 'delete'> = {
+  get: (key) => invoke<string | null>('secret_get', { key }),
+  set: (key, value) => invoke<void>('secret_set', { key, value }),
+  delete: (key) => invoke<void>('secret_delete', { key }),
+};
+
+/**
+ * The app's secrets (the Lichess sign-in, the sync keys): in the keychain on a desktop, and where there is none
+ * (Android, or a Linux without one) in a file of their own. Never in the data, which backups are copies of.
+ */
+export const appSecrets = (repos: Repos): FallbackSecretStore => new FallbackSecretStore(isTauri() && !isAndroidApp() ? keychain : undefined, secretVault(repos));

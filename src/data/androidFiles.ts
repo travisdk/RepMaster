@@ -1,4 +1,5 @@
 import { backupPath, writeBackup } from './backup';
+import type { MetaStore } from '../core/auth';
 import type { SqlDriver } from './driver';
 
 /**
@@ -15,11 +16,11 @@ export async function saveFileAs(name: string, bytes: Uint8Array): Promise<boole
 }
 
 /** Makes a backup and saves it where the user chooses. False: the user closed the dialog. */
-export async function backupToChosenPlace(db: SqlDriver, folder: string): Promise<boolean> {
+export async function backupToChosenPlace(db: SqlDriver, folder: string, vault: MetaStore): Promise<boolean> {
   const { readFile } = await import('@tauri-apps/plugin-fs');
   // the copy is made in the app's own folder first, as SQLite can only write to a path
   const path = backupPath(folder, new Date());
-  await writeBackup(db, path);
+  await writeBackup(db, path, vault);
   try {
     return await saveFileAs(path.slice(path.lastIndexOf('/') + 1), await readFile(path));
   } finally {

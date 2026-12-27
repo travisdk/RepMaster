@@ -74,7 +74,7 @@ describe('which item is marked on each screen', () => {
     repertoire: ['repertoire', 'group', 'opening', 'learn', 'drill', 'tactics', 'build', 'extend', 'cleanup'],
     analysis: ['analysis'],
     play: ['play'],
-    games: ['games', 'game', 'masters', 'masterGame', 'libraryGame'],
+    games: ['games', 'game', 'masters', 'masterGame', 'libraryGame', 'mistakes'],
     add: ['add'],
     problems: ['problems'],
     settings: ['settings'],

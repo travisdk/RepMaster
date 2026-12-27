@@ -211,6 +211,10 @@ export interface NotationTreeProps {
   menu?: { label: string; openFor: number | undefined; onOpen: (id: number) => void };
   /** Delete or Backspace on the selected move. */
   onDelete?: (id: number) => void;
+  /** A few words about a move, shown when the pointer or the focus is on it. */
+  hint?: (id: number) => string | undefined;
+  /** Something the user's own games say about a move: a "!" with these words. */
+  flag?: (id: number) => string | undefined;
 }
 
 interface NtCtx {
@@ -365,6 +369,7 @@ function Token({ ctx, id, numbered = false, plain = false }: { ctx: NtCtx; id: n
       data-user={n.isUserMove}
       data-selected={selected || undefined}
       onClick={() => select(id, 'click')}
+      {...((props.hint?.(id) ?? props.flag?.(id)) ? tip((props.hint?.(id) ?? props.flag?.(id))!) : {})}
       onContextMenu={
         props.menu &&
         ((e) => {
@@ -380,6 +385,12 @@ function Token({ ctx, id, numbered = false, plain = false }: { ctx: NtCtx; id: n
       </span>
       {mark && !plain && <span className={`nt-dot s-${mark}`} aria-hidden />}
       {mark && !plain && <span className="sr-only"> {t(MARK_KEY[mark])}</span>}
+      {!plain && props.flag?.(id) && (
+        <>
+          <span className="nt-flag" aria-hidden data-testid="tree-flag">!</span>
+          <span className="sr-only"> {props.flag(id)}</span>
+        </>
+      )}
     </button>
   );
   if (!props.menu) return button;

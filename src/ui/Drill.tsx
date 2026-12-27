@@ -20,6 +20,7 @@ import { FoldText } from './FoldText';
 import type { WhyMove } from './Why';
 import { isGentle, judgeMove } from '../core/moveJudge';
 import { blendPlan, seededRandom } from '../core/blend';
+import { headOf, shortName } from '../core/family';
 import { Move, Moves, withMoves } from './SanText';
 import type { ReactNode } from 'react';
 import { tip, tipOff } from './tip';
@@ -36,9 +37,11 @@ interface Loaded {
   openings: Map<number, DrillOpening>;
   /** Failed tactics puzzles due today, within the daily limit (only when training everything). */
   tactics: PuzzleCardRow[];
+  /** For openings asked as part of "All": the parent's name as the title, and the sub-opening's as a tag. */
+  families: Map<number, { title: string; tag?: string }>;
 }
 
-export function DrillPage({ ids, free = false, practice = false, onlyNodes }: { ids?: number[]; free?: boolean; practice?: boolean; onlyNodes?: number[] }) {
+export function DrillPage({ ids, free = false, practice = false, onlyNodes, only: picked }: { ids?: number[]; free?: boolean; practice?: boolean; onlyNodes?: number[]; only?: [number, number][] }) {
   const { repos, settings, go, bump } = useApp();
   const [stage, setStage] = useState<'openings' | 'tactics'>('openings');
   const [gen, setGen] = useState(0);
@@ -54,14 +57,23 @@ export function DrillPage({ ids, free = false, practice = false, onlyNodes }: { 
     const openings = await repos.cards.loadAll(pool, trees);
     // lines are mixed, and some start in the middle: a new mix each time the session is opened
     // the lines picked on the opening page: only their moves are asked (one opening at a time)
-    const only = onlyNodes && ids?.length === 1 ? new Map([[ids[0]!, new Set(onlyNodes)]]) : undefined;
+    let only = onlyNodes && ids?.length === 1 ? new Map([[ids[0]!, new Set(onlyNodes)]]) : undefined;
+    // single positions of several openings (from "My mistakes")
+    if (picked) only = new Map([...new Set(picked.map((p) => p[0]))].map((o) => [o, new Set(picked.filter((p) => p[0] === o).map((p) => p[1]))]));
     const plan = blendPlan(planDrill(openings, { now, newPerDay: free ? Infinity : settings.newPerDay, newDoneToday: await repos.cards.newStartedToday(now), practice, onlyNodes: only }), seededRandom(Math.floor(Math.random() * 2 ** 32)));
     let tactics: PuzzleCardRow[] = [];
     if (!ids && !free && !practice) {
       const due = await repos.puzzles.due(now);
       tactics = due.slice(0, tacticsQuota(due.length, await repos.puzzles.reviewsToday(now), settings.tacticsPerDay));
     }
-    return { session: new DrillSession(plan, new Map(openings.map((o) => [o.id, o])), settings.retention), openings: new Map(openings.map((o) => [o.id, o])), tactics, gen };
+    const families: Loaded['families'] = new Map();
+    for (const r of pool) {
+      const head = headOf(rows, r.id);
+      // a sub-opening trained on its own (or a branch of it) keeps its own name; with its family it is named under it
+      if (!head || (ids && ids.length === 1)) continue;
+      if (head.id !== r.id && (!ids || ids.includes(head.id))) families.set(r.id, { title: head.name, tag: shortName(r.name, head.name) });
+    }
+    return { session: new DrillSession(plan, new Map(openings.map((o) => [o.id, o])), settings.retention), openings: new Map(openings.map((o) => [o.id, o])), tactics, families, gen };
   }, [gen]);
 
   if (!data || data.gen !== gen) return <main className="page" />;
@@ -117,6 +129,8 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
   const flip = useFlip(orientation);
   const three = useThreeColumns();
   const [openingName, setOpeningName] = useState('');
+  /** The sub-opening the line belongs to, when "All" of its parent is trained. */
+  const [subTag, setSubTag] = useState<string | undefined>();
   const [summary, setSummary] = useState<SessionSummary | undefined>();
   /** The move the user got wrong in the current question, for "Why is my move bad?". */
   const [wrong, setWrong] = useState<{ mine: WhyMove; nodeId: number; openingId: number; fenBefore: string; repertoire: { san: string; uci: string } } | undefined>();
@@ -147,7 +161,8 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
       setPlayed(session.contextText ? [session.contextText] : []);
       setLastMove(undefined);
       setOrientation(o.color);
-      setOpeningName(o.name);
+      setOpeningName(loaded.families.get(s.openingId)?.title ?? o.name);
+      setSubTag(loaded.families.get(s.openingId)?.tag);
       setComment('');
       // the feedback of the last answer stays until the next question, so "Right, also in your repertoire" is seen
     }
@@ -301,9 +316,14 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
     <Page
       title={openingName}
       subtitle={
-        <span data-testid="drill-progress">
-          {t('progressOf', { a: progress.done, b: progress.total })}
-        </span>
+        <>
+          {subTag && (
+            <span className="pill sub-tag" data-testid="sub-tag">
+              {subTag}
+            </span>
+          )}{' '}
+          <span data-testid="drill-progress">{t('progressOf', { a: progress.done, b: progress.total })}</span>
+        </>
       }
       actions={
         <button className="btn ghost" onClick={quit} data-testid="drill-quit">

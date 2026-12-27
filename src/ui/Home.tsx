@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { resolveFeatured } from '../core/featured';
 import { pathKey, suggestColor } from '../core/catalog';
 import { tacticsQuota } from '../core/puzzle';
+import { topLevel } from '../core/family';
 import { todayPlan } from '../core/dailyPlan';
 import { searchCatalog } from '../core/search';
 import { featuredEntries } from '../core/featured';
@@ -10,6 +11,7 @@ import { useApp } from './app';
 import { MiniBoard } from './components';
 import { isLowCoverage, useCoverageJob } from './extendUi';
 import { useAsync } from './hooks';
+import { HomeSync } from './SyncSettings';
 import { tip } from './tip';
 
 interface CatalogCard {
@@ -72,8 +74,9 @@ export function Home() {
   const practice = plan.done && learned > 0;
   const hasOpenings = (data?.rows.length ?? 0) > 0;
   const showTrain = hasOpenings || tactics > 0;
-  const white = data?.rows.filter((r) => r.color === 'white').length ?? 0;
-  const black = data?.rows.filter((r) => r.color === 'black').length ?? 0;
+  // a sub-opening counts as part of its parent
+  const white = topLevel(data?.rows ?? []).filter((r) => r.color === 'white').length;
+  const black = topLevel(data?.rows ?? []).filter((r) => r.color === 'black').length;
 
   const explore = (
     <section className="explore" aria-labelledby="explore-h">
@@ -137,6 +140,7 @@ export function Home() {
   return (
     <main className="page">
       <h1 className="hero-title">{t('homeTitle')}</h1>
+      <HomeSync />
       {showTrain ? (
         <section className="train-hero" aria-label={t('repertoireBoxTitle')} data-testid="repertoire-box">
           <div>

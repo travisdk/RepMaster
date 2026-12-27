@@ -30,6 +30,6 @@ declare global {
   interface Window {
     __repmasterBack?: () => boolean;
     /** Given to the page by the Android app: the colour of the system's bars follows the app's theme. */
-    RepMasterAndroid?: { setDark(dark: boolean): void };
+    RepMasterAndroid?: { setDark(dark: boolean): void; keepScreenOn?(on: boolean): void };
   }
 }

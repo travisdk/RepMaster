@@ -1,10 +1,13 @@
 mod backup;
+mod lansync;
 mod migrate;
 mod oauth;
+mod pake;
 // Android has no keychain the `keyring` crate can use: the page keeps the login in the app's own data there
 #[cfg_attr(target_os = "android", path = "secrets_android.rs")]
 mod secrets;
 mod selftest;
+mod vault;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -12,6 +15,8 @@ pub fn run() {
         // first of all: brings the data over from before the rename, ahead of everything that opens a folder
         .plugin(migrate::init())
         .manage(oauth::OAuthState::default())
+        .manage(lansync::SyncState::default())
+        .manage(pake::PakeState::default())
         .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init());
@@ -37,6 +42,16 @@ pub fn run() {
             oauth::oauth_prepare,
             oauth::oauth_wait,
             oauth::oauth_cancel,
+            lansync::sync_listen,
+            lansync::sync_unlisten,
+            lansync::sync_reply,
+            lansync::sync_request,
+            lansync::sync_device_name,
+            pake::pake_start,
+            pake::pake_finish,
+            vault::vault_get,
+            vault::vault_set,
+            vault::vault_delete,
             selftest::selftest_requested,
             selftest::selftest_done
         ])

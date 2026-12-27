@@ -7,14 +7,14 @@ const USER_AGENT = 'RepMaster/1.0 (open source chess opening trainer)';
 /** HTTP for Lichess calls: Tauri's HTTP plugin on desktop (no CORS, real User-Agent), fetch in a browser. */
 export function createHttp(): HttpClient {
   return {
-    async request(method, url, headers = {}, body): Promise<HttpResponse> {
+    async request(method, url, headers = {}, body, signal): Promise<HttpResponse> {
       // a request that fails without any answer means there is no connection
       const send = async () => {
         if (isTauri()) {
           const { fetch } = await import('@tauri-apps/plugin-http');
-          return fetch(url, { method, body, headers: { 'User-Agent': USER_AGENT, ...headers } });
+          return fetch(url, { method, body, signal, headers: { 'User-Agent': USER_AGENT, ...headers } });
         }
-        return fetch(url, { method, headers, body });
+        return fetch(url, { method, headers, body, signal });
       };
       const r = await send().catch((e: unknown) => {
         throw new OfflineError(e);

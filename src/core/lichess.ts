@@ -7,7 +7,7 @@ export interface HttpResponse {
   text(): Promise<string>;
 }
 export interface HttpClient {
-  request(method: 'GET' | 'HEAD' | 'POST' | 'DELETE', url: string, headers?: Record<string, string>, body?: string): Promise<HttpResponse>;
+  request(method: 'GET' | 'HEAD' | 'POST' | 'DELETE', url: string, headers?: Record<string, string>, body?: string, signal?: AbortSignal): Promise<HttpResponse>;
 }
 
 export class LichessError extends Error {
@@ -157,7 +157,7 @@ export class LichessApi {
    * it Lichess leaves out games in the middle of the span, so a list cannot be read page by page.
    */
   async userGames(username: string, q: { perfs: readonly string[]; since?: number; until?: number }): Promise<string> {
-    const params = new URLSearchParams({ perfType: q.perfs.join(','), pgnInJson: 'true', clocks: 'false', evals: 'false', opening: 'true' });
+    const params = new URLSearchParams({ perfType: q.perfs.join(','), pgnInJson: 'true', clocks: 'false', evals: 'true', opening: 'true' });
     if (q.since !== undefined) params.set('since', String(q.since));
     if (q.until !== undefined) params.set('until', String(q.until));
     const res = await this.fetchOk('GET', `${LICHESS_BASE}/api/games/user/${encodeURIComponent(username)}?${params}`, {

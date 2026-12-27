@@ -38,14 +38,14 @@ const TAB_KEY: Record<GamesTab, Key> = { mine: 'gamesTabMine', starred: 'gamesTa
 
 /** Games: three tabs. Only the chosen one is shown, and the one chosen last is remembered. */
 export function GamesPage({ tab }: { tab?: GamesTab }) {
-  const { t, settings, setSetting } = useApp();
+  const { t, go, settings, setSetting } = useApp();
   const [current, setCurrent] = useState<GamesTab>(() => tabToOpen(tab, settings.gamesTab));
   const choose = (next: GamesTab) => {
     setCurrent(next);
     void setSetting('gamesTab', next);
   };
   return (
-    <Page title={t('navGames')} subtitle={t('gamesPageSub')}>
+    <Page title={t('navGames')} subtitle={t('gamesPageSub')} menu={[{ label: t('mistakesTitle'), testId: 'games-mistakes', run: () => go({ name: 'mistakes' }) }]}>
       <div className="tabs" role="tablist" aria-label={t('gamesTabsLabel')}>
         {GAMES_TABS.map((k) => (
           <button

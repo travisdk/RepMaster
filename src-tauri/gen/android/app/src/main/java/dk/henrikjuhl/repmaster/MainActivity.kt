@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -49,5 +50,12 @@ class MainActivity : TauriActivity() {
   inner class Bars {
     @JavascriptInterface
     fun setDark(dark: Boolean) = runOnUiThread { setDarkBars(dark) }
+
+    /** While something the user started is running (src/ui/keepScreenOn.ts). A flag of the window: no permission. */
+    @JavascriptInterface
+    fun keepScreenOn(on: Boolean) = runOnUiThread {
+      if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
   }
 }

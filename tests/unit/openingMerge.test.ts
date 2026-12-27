@@ -55,7 +55,7 @@ describe('adding a study to an opening the user already has', () => {
     await repos.openings.markLineLearned(id, idx('c3'), NOW);
 
     const result = await mergeIntoOpening(repos, id, treeFromPgn(WITH_D3, 'white')!, NOW);
-    expect(result).toEqual({ added: 1, aside: 1 });
+    expect(result).toEqual({ added: 1, aside: 1, switched: [] });
 
     const after = (await repos.openings.getTree(id, 'white'))!;
     // what was there keeps its node and its card, untouched
@@ -87,7 +87,7 @@ describe('a same opening is found before saving, and the choice is kept', () => 
 
     const saved = await commitImport(repos, planned, ['merge'], NOW);
     expect(saved.ids).toEqual([first.ids[0]]);
-    expect(saved.merged[0]!.result).toEqual({ added: 1, aside: 1 });
+    expect(saved.merged[0]!.result).toEqual({ added: 1, aside: 1, switched: [] });
     expect(await repos.openings.list()).toHaveLength(1);
   });
 

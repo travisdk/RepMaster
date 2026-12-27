@@ -3,9 +3,22 @@ import { useApp } from './app';
 import { ProgressBar } from './components';
 import { isLowCoverage } from './extendUi';
 import { RemoveOpening } from './RemoveOpening';
+import type { Route } from './routes';
 
 /** One of the user's openings, with progress and a Learn / Train button. */
-export function OpeningCard({ o, stats, newAllowance, coverage, removable }: { o: UserOpeningRow; stats?: OpeningStats; newAllowance: number; coverage?: number; removable?: boolean }) {
+export function OpeningCard({ o, title = o.name, ids = [o.id], stats, learn, newAllowance, coverage, removable }: {
+  o: UserOpeningRow;
+  /** The name shown, when it differs (a sub-opening under its parent). */
+  title?: string;
+  /** The opening and its sub-openings: what Train asks. */
+  ids?: number[];
+  stats?: OpeningStats;
+  /** Where Learn starts for a family. */
+  learn?: Route;
+  newAllowance: number;
+  coverage?: number;
+  removable?: boolean;
+}) {
   const { t, go } = useApp();
   const trainable = (stats?.dueToday ?? 0) + Math.min(stats?.newCards ?? 0, newAllowance);
   return (
@@ -13,7 +26,7 @@ export function OpeningCard({ o, stats, newAllowance, coverage, removable }: { o
       <button className="card-main" onClick={() => go({ name: 'opening', id: o.id })} aria-label={o.name}>
         <div className="card-title">
           <span className={`dot ${o.color}`} title={o.color === 'white' ? t('asWhite') : t('asBlack')} />
-          {o.name}
+          {title}
         </div>
         {o.author && <div className="card-sub">{t('by', { author: o.author })}</div>}
         {isLowCoverage(coverage) && (
@@ -29,15 +42,15 @@ export function OpeningCard({ o, stats, newAllowance, coverage, removable }: { o
       </button>
       <div className="card-actions">
         {(stats?.learned ?? 0) === 0 ? (
-          <button className="btn primary" onClick={() => go({ name: 'learn', id: o.id })}>
+          <button className="btn primary" onClick={() => go(learn ?? { name: o.sourceKind === 'group' ? 'opening' : 'learn', id: o.id })}>
             {t('learn')}
           </button>
         ) : (
-          <button className="btn primary" onClick={() => go({ name: 'drill', ids: [o.id], practice: trainable === 0 })}>
+          <button className="btn primary" onClick={() => go({ name: 'drill', ids, practice: trainable === 0 })}>
             {t('train')}
           </button>
         )}
-        {removable && <RemoveOpening id={o.id} />}
+        {removable && <RemoveOpening id={o.id} subs={ids.length - 1} />}
       </div>
     </div>
   );

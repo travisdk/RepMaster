@@ -3,6 +3,8 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { DrawShape } from 'chessground/draw';
 import { useLayoutEffect, useRef } from 'react';
+import { BRUSHES } from '../core/boardMarks';
+import type { RoleShape } from '../core/boardMarks';
 import { destsOf, turnOf } from '../core/chessutil';
 import type { Shape } from '../core/types';
 import { useApp } from './app';
@@ -13,9 +15,10 @@ export interface BoardProps {
   orientation: 'white' | 'black';
   /** [from, to] of the last move, highlighted. */
   lastMove?: [string, string];
-  shapes?: Shape[];
-  /** Arrow drawn on top (e.g. the correct move). */
-  arrow?: { orig: string; dest: string; color?: 'green' | 'red' | 'yellow' | 'blue' };
+  /** Marks from a study (by colour) and arrows of the app (by role). */
+  shapes?: (Shape | RoleShape)[];
+  /** The main arrow, drawn on top: the move to play. */
+  arrow?: { orig: string; dest: string };
   /** When set, the user can move this colour's pieces; called with the board squares. */
   interactive?: { color: 'white' | 'black' | 'both'; onMove: (orig: string, dest: string) => void } | null;
   animate?: boolean;
@@ -30,8 +33,6 @@ export interface BoardProps {
   /** Mark the king of the side to move when it is in check. */
   check?: boolean;
 }
-
-const BRUSH: Record<string, string> = { green: 'green', red: 'red', yellow: 'yellow', blue: 'blue' };
 
 /** Thin React wrapper around chessground. */
 export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, animate = true, className, mini, testId, nonce, check, captured = !mini }: BoardProps) {
@@ -63,7 +64,7 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
         showDests: true,
         events: { after: (o: Key, d: Key) => onMove.current?.(o, d) },
       },
-      drawable: { enabled: false, visible: true },
+      drawable: { enabled: false, visible: true, brushes: BRUSHES },
     });
     cg.current = api;
     // Redraw after the layout has settled: redrawing inside the observer callback can trigger
@@ -95,9 +96,9 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
     const auto: DrawShape[] = (shapes ?? []).map((s) => ({
       orig: s.orig as Key,
       dest: s.dest as Key | undefined,
-      brush: BRUSH[s.color],
+      brush: 'role' in s ? s.role : s.color,
     }));
-    if (arrow) auto.push({ orig: arrow.orig as Key, dest: arrow.dest as Key, brush: BRUSH[arrow.color ?? 'green'] });
+    if (arrow) auto.push({ orig: arrow.orig as Key, dest: arrow.dest as Key, brush: 'main' });
     autoShapes.current = auto;
     const sized = !!host.current && host.current.clientWidth > 0;
     let dests: Map<Key, Key[]> | undefined;

@@ -1,4 +1,63 @@
 import type { SqlDriver } from './driver';
+import { SyncStore } from './repositories';
+
+/**
+ * The trigger that writes a sync (see migration 15). A column added to one of the tables it writes needs a new migration
+ * that drops the trigger and makes it again with the column, as migration 16 does.
+ */
+const APPLY_TRIGGER = `CREATE TRIGGER IF NOT EXISTS sync_apply_insert AFTER INSERT ON sync_apply BEGIN
+     SELECT RAISE(ABORT, 'sync: changed meanwhile') WHERE (SELECT value FROM meta WHERE key = 'sync_clock') IS NOT json_extract(NEW.ops, '$.expect');
+     INSERT OR REPLACE INTO sync_record (kind, key, uid, stamp, deleted, epoch, review, data, seq)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]') FROM json_each(NEW.ops, '$.records');
+     DELETE FROM move_node WHERE user_opening_id IN (SELECT value FROM json_each(NEW.ops, '$.clear'));
+     DELETE FROM review_card WHERE user_opening_id IN (SELECT value FROM json_each(NEW.ops, '$.clear'));
+     DELETE FROM review_log WHERE user_opening_id IN (SELECT value FROM json_each(NEW.ops, '$.clear'));
+     DELETE FROM learned_line WHERE user_opening_id IN (SELECT value FROM json_each(NEW.ops, '$.clear'));
+     DELETE FROM opening_stop WHERE user_opening_id IN (SELECT value FROM json_each(NEW.ops, '$.clear'));
+     DELETE FROM opening_coverage WHERE user_opening_id IN (SELECT value FROM json_each(NEW.ops, '$.clear'));
+     DELETE FROM user_opening WHERE id IN (SELECT value FROM json_each(NEW.ops, '$.drop'));
+     INSERT OR REPLACE INTO user_opening (id, uid, name, color, catalog_opening_id, source_kind, source_study_id, source_chapter_id, source_url, author, start_fen, created_at, build_opts)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]') FROM json_each(NEW.ops, '$.openings');
+     INSERT OR REPLACE INTO move_node (user_opening_id, idx, parent_idx, ply, san, uci, fen_before, fen, comment, shapes, is_user_move, source, main, trained, decided, parked)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]'), json_extract(value, '$[13]'), json_extract(value, '$[14]'), json_extract(value, '$[15]') FROM json_each(NEW.ops, '$.nodes');
+     INSERT OR REPLACE INTO review_card (user_opening_id, node_idx, due, stability, difficulty, scheduled_days, learning_steps, reps, lapses, state, last_review, fails, created_at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]') FROM json_each(NEW.ops, '$.cards');
+     INSERT OR REPLACE INTO review_log (user_opening_id, node_idx, rating, state_before, due, stability, difficulty, scheduled_days, reviewed_at, duration_ms, wrong_attempts, hint_used, was_new)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]') FROM json_each(NEW.ops, '$.log');
+     INSERT OR REPLACE INTO learned_line (user_opening_id, leaf_idx, learned_at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(NEW.ops, '$.lines');
+     INSERT OR REPLACE INTO opening_stop (user_opening_id, pos_key)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(NEW.ops, '$.stops');
+     DELETE FROM puzzle_card WHERE puzzle_id IN (SELECT value FROM json_each(NEW.ops, '$.dropPuzzleCards'));
+     INSERT OR REPLACE INTO puzzle_card (puzzle_id, fen, moves, rating, game, opening, color, due, stability, difficulty, scheduled_days, learning_steps, reps, lapses, state, last_review, fails, created_at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]'), json_extract(value, '$[13]'), json_extract(value, '$[14]'), json_extract(value, '$[15]'), json_extract(value, '$[16]'), json_extract(value, '$[17]') FROM json_each(NEW.ops, '$.puzzleCards');
+     DELETE FROM puzzle_solved WHERE puzzle_id IN (SELECT value FROM json_each(NEW.ops, '$.dropSolved'));
+     INSERT OR REPLACE INTO puzzle_solved (puzzle_id, solved_at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(NEW.ops, '$.solved');
+     DELETE FROM puzzle_log WHERE puzzle_id || '|' || at || '|' || kind || '|' || correct IN (SELECT value FROM json_each(NEW.ops, '$.dropPuzzleLog'));
+     INSERT OR REPLACE INTO puzzle_log (puzzle_id, correct, kind, at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(NEW.ops, '$.puzzleLog');
+     DELETE FROM saved_analysis WHERE uid IN (SELECT value FROM json_each(NEW.ops, '$.dropAnalyses'));
+     INSERT OR REPLACE INTO saved_analysis (id, uid, name, pgn, updated_at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]') FROM json_each(NEW.ops, '$.analyses');
+     DELETE FROM played_game WHERE uid IN (SELECT value FROM json_each(NEW.ops, '$.dropGames'));
+     INSERT OR REPLACE INTO played_game (id, uid, played_at, level, color, result, reason, opening, hints, pgn, status, game_type, start_fen, ucis, plies, deviation_ply, eco, updated_at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]'), json_extract(value, '$[13]'), json_extract(value, '$[14]'), json_extract(value, '$[15]'), json_extract(value, '$[16]'), json_extract(value, '$[17]') FROM json_each(NEW.ops, '$.games');
+     DELETE FROM starred_master_game WHERE id IN (SELECT value FROM json_each(NEW.ops, '$.dropStarred'));
+     INSERT OR REPLACE INTO starred_master_game (id, pgn, white, black, white_rating, black_rating, year, result, saved_at)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]') FROM json_each(NEW.ops, '$.starred');
+     DELETE FROM settings WHERE key IN (SELECT value FROM json_each(NEW.ops, '$.dropSettings'));
+     INSERT OR REPLACE INTO settings (key, value)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(NEW.ops, '$.settings');
+     INSERT OR REPLACE INTO meta (key, value) VALUES ('sync_clock', json_extract(NEW.ops, '$.clock')), ('sync_seq', json_extract(NEW.ops, '$.seq'));
+     DELETE FROM sync_apply;
+    END`;
+
+/** The same trigger with the parent of an opening (migration 16). */
+const APPLY_TRIGGER_PARENT = APPLY_TRIGGER.replace('created_at, build_opts)', 'created_at, build_opts, parent_uid)').replace(
+  `json_extract(value, '$[12]') FROM json_each(NEW.ops, '$.openings')`,
+  `json_extract(value, '$[12]'), json_extract(value, '$[13]') FROM json_each(NEW.ops, '$.openings')`,
+);
 
 /** Append-only list of migrations. Never edit one that has shipped. */
 export const MIGRATIONS: string[][] = [
@@ -259,6 +318,61 @@ export const MIGRATIONS: string[][] = [
   // Nothing is deleted: cards, the review log and learned lines of the branch stay, and come back with "restore".
   // Existing moves are not parked, so their meaning does not change.
   [`ALTER TABLE move_node ADD COLUMN parked INTEGER NOT NULL DEFAULT 0`],
+  // 15: synchronisation between the user's own devices (see core/sync). Openings, analyses and games get an id that is
+  // the same on every device; sync_record holds one stamped record per synchronised thing, removed things included.
+  // The records of existing data are written right after (SyncStore.backfill). Ids of existing rows are made from
+  // their time and local number, so two copies of one database name the same row the same.
+  [
+    `ALTER TABLE user_opening ADD COLUMN uid TEXT`,
+    `UPDATE user_opening SET uid = 'm-' || created_at || '-' || id`,
+    `ALTER TABLE saved_analysis ADD COLUMN uid TEXT`,
+    `UPDATE saved_analysis SET uid = 'm-' || updated_at || '-' || id`,
+    `ALTER TABLE played_game ADD COLUMN uid TEXT`,
+    `UPDATE played_game SET uid = 'm-' || played_at || '-' || id`,
+    `CREATE TABLE IF NOT EXISTS sync_record (
+      kind TEXT NOT NULL, key TEXT NOT NULL, uid TEXT NOT NULL, stamp TEXT NOT NULL, deleted INTEGER NOT NULL,
+      epoch TEXT NOT NULL, review TEXT NOT NULL, data TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (kind, key))`,
+    `CREATE INDEX IF NOT EXISTS idx_sync_uid ON sync_record(uid)`,
+    `CREATE INDEX IF NOT EXISTS idx_sync_seq ON sync_record(seq)`,
+    `INSERT OR IGNORE INTO meta (key, value) VALUES ('device_id', lower(hex(randomblob(16)))), ('sync_clock', ''), ('sync_seq', '0')`,
+    `CREATE TABLE IF NOT EXISTS sync_peer (device_id TEXT PRIMARY KEY, sent INTEGER NOT NULL, received INTEGER NOT NULL)`,
+    // ATOMIC WRITES OF A SYNC: one statement and a trigger.
+    //
+    // Why: a merge changes many tables, and all of it or none of it must happen. The desktop and Android app reach the
+    // database through tauri-plugin-sql, which has a pool of connections: each execute() may run on another one, so
+    // BEGIN, the writes and COMMIT sent one by one would not be one transaction (and a failure could leave one open on
+    // a pooled connection). SQLite does guarantee that a single statement, together with everything its triggers do,
+    // either happens completely or not at all.
+    //
+    // How: the app works out every change first (no writes), puts them in one JSON object and runs the one statement
+    // INSERT INTO sync_apply (ops). The trigger below unpacks the lists with json_each and writes them: rows as arrays in
+    // the column order written here (SyncStore.materialize and Batch must give the same order), lists to delete as arrays
+    // of keys. Any error (a constraint, bad JSON, the RAISE) rolls back the whole statement. The row in sync_apply is
+    // removed by the trigger itself, so the table is always empty.
+    //
+    // The RAISE at the top refuses the statement if the clock in meta is no longer the one the changes were worked out
+    // from, that is, if something else has stamped in between.
+    //
+    // A column added to any of these tables must be added to this trigger (a new migration that drops and makes it
+    // again) and to the lists in core/sync; rows of an opening that is merged are deleted and written anew. A test
+    // checks that no column is left out.
+    `CREATE TABLE IF NOT EXISTS sync_apply (ops TEXT NOT NULL)`,
+    APPLY_TRIGGER,
+  ],
+  // 16: an opening can hang under another one of the same colour (a sub-opening). The parent is named by its global id,
+  // so it means the same on every device. Openings from before have none.
+  [
+    `ALTER TABLE user_opening ADD COLUMN parent_uid TEXT`,
+    `UPDATE sync_record SET data = json_set(data, '$.parent_uid', NULL) WHERE kind = 'opening' AND data <> 'null'`,
+    `DROP TRIGGER IF EXISTS sync_apply_insert`,
+    APPLY_TRIGGER_PARENT,
+  ],
+  // 17: "My mistakes". The evaluation of a position, once worked out, and what an analysis found per opening (0: the
+  // last analysis as a whole). Both belong to this device and can be made again, so neither is synchronised.
+  [
+    `CREATE TABLE IF NOT EXISTS position_eval (key TEXT PRIMARY KEY, cp INTEGER, mate INTEGER, best TEXT NOT NULL DEFAULT '')`,
+    `CREATE TABLE IF NOT EXISTS mistake_report (opening_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  ],
 ];
 
 export async function migrate(db: SqlDriver): Promise<void> {
@@ -272,4 +386,7 @@ export async function migrate(db: SqlDriver): Promise<void> {
       String(version),
     ]);
   }
+  const sync = new SyncStore(db);
+  await sync.takeNewIdentityIfRestored(); // before anything is stamped
+  await sync.backfill();
 }

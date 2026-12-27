@@ -1,3 +1,4 @@
+import { MistakesPage } from './Mistakes';
 import { Fresh } from './Fresh';
 import { AddPage } from './Add';
 import { AnalysisPage } from './Analysis';
@@ -37,15 +38,17 @@ export function Screen({ route }: { route: Route }) {
     case 'learn':
       return (
         <Fresh ids={[route.id]}>
-          <LearnPage id={route.id} focusNode={route.focusNode} />
+          <LearnPage id={route.id} focusNode={route.focusNode} family={route.family} />
         </Fresh>
       );
     case 'drill':
       return (
         <Fresh ids={route.ids}>
-          <DrillPage ids={route.ids} free={route.free} practice={route.practice} onlyNodes={route.onlyNodes} />
+          <DrillPage ids={route.ids} free={route.free} practice={route.practice} onlyNodes={route.onlyNodes} only={route.only} />
         </Fresh>
       );
+    case 'mistakes':
+      return <MistakesPage openingId={route.openingId} />;
     case 'build':
       return <BuildPage path={route.path} color={route.color} ucis={route.ucis} />;
     case 'extend':

@@ -5,7 +5,16 @@ import { matchByMoves } from '../core/matching';
 import { otherColor } from '../core/colors';
 import { hasPuzzles } from '../data/puzzleStore';
 import { buildLines, fensAlong, pathTo } from '../core/tree';
-import { trainableNodeIds } from '../core/repertoireChoice';
+import { isSetAside, positionKey, trainableNodeIds } from '../core/repertoireChoice';
+import { childrenOf, familyIds, sumStats } from '../core/family';
+import { chooseMoveIn } from '../data/builtRepertoire';
+import { catalogNameAt, moveBranchToSub } from '../data/subOpenings';
+import { familyLearn, FamilyTabs, GroupOpening, OpeningPlace } from './FamilyUi';
+import { plyMove } from './sameOpeningUi';
+import { FindingCard, useTrainPositions } from './Mistakes';
+import { MET_GAMES } from '../core/mistakes';
+import type { Finding } from '../core/mistakes';
+import type { OpeningFindings } from '../data/mistakes';
 import { lineText } from '../core/extend';
 import { isParkedNode, linesThrough, parkedTops, subtreeIds } from '../core/branches';
 import { defaultSelection, linesPassing, moveMark, nodesOf } from '../core/treeView';
@@ -46,6 +55,10 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const [ownGames, setOwnGames] = useState(false);
   /** The menu of the selected move, open at the move in the tree or at the button above it. */
   const [menu, setMenu] = useState<'move' | 'bar'>();
+  /** "Move this branch to a sub-opening" is asking for the name. */
+  const [subName, setSubName] = useState<string>();
+  /** "Fix it in my repertoire" is open for what the user's games say about the selected move. */
+  const [fixing, setFixing] = useState(false);
   const three = useThreeColumns();
   const treeRef = useRef<HTMLElement>(null);
   const hasCollection = useHasCollection();
@@ -55,17 +68,26 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
     const row = await repos.openings.get(id);
     if (!row) return undefined;
     const tree = await repos.openings.getTree(id, row.color);
-    const stats = (await repos.openings.stats(Date.now())).get(id);
+    const allStats = await repos.openings.stats(Date.now());
+    const stats = allStats.get(id);
+    const rows = await repos.openings.list();
     const newToday = await repos.cards.newStartedToday(Date.now());
     const [drillOpening] = tree ? await repos.cards.loadAll([row], new Map([[id, tree]])) : [];
     const learned = await repos.openings.learnedLines(id);
-    return { row, tree, stats, newToday, drillOpening, learned };
+    const games = await repos.mistakes.report<OpeningFindings>(id);
+    return { row, tree, stats, allStats, rows, newToday, drillOpening, learned, games };
   }, [id, version]);
 
   const flip = useFlip(data?.row.color ?? 'white');
+  const trainFindings = useTrainPositions(data?.row.color ?? 'white');
   if (!data) return <main className="page" />;
-  const { row, tree, stats } = data;
+  const { row, tree, stats, rows, allStats } = data;
   if (!tree) return <Page title={t('notFound')}>{null}</Page>;
+  if (row.sourceKind === 'group' && tree.nodes.length === 1) return <GroupOpening row={row} rows={rows} stats={allStats} />;
+  // the opening and its sub-openings: what "All" means here
+  const ids = familyIds(rows, id);
+  const subs = childrenOf(rows, id).length;
+  const whole = sumStats(allStats, ids);
 
   const cards: ReadonlyMap<number, DrillCard> = data.drillOpening?.cards ?? new Map();
   const sel = selected !== undefined && tree.nodes[selected] ? selected : defaultSelection(tree);
@@ -76,7 +98,8 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const family = catalogOpening ? pathOf(catalogOpening)[0] : undefined;
   const newColor = otherColor(row.color);
   const colorWord = (c: 'white' | 'black') => t(c === 'white' ? 'whiteLc' : 'blackLc');
-  const trainable = (stats?.dueToday ?? 0) + Math.min(stats?.newCards ?? 0, Math.max(0, settings.newPerDay - data.newToday));
+  const trainable = whole.dueToday + Math.min(whole.newCards, Math.max(0, settings.newPerDay - data.newToday));
+  const learnAll = subs ? familyLearn(ids, allStats, id) : undefined;
   const lines = buildLines(tree, trainableNodeIds(tree));
   const counts = linesThrough(tree);
   const tops = parkedTops(tree);
@@ -93,6 +116,60 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const own = sel !== 0 && tree.nodes[sel]!.parked === true;
   // a move under a set-aside branch has nothing to set aside: only the branch above it can be taken back
   const underParked = sel !== 0 && !own && isParkedNode(tree, sel);
+  // moves set aside because the user plays another move there (and not only because something above them is)
+  const trained = trainableNodeIds(tree);
+  const others = tree.nodes.filter((n) => isSetAside(n) && trained.has(n.parent!));
+  /** "Set aside because you play 2…Nc6 here." for such a move. */
+  const why = (nid: number) => {
+    const n = tree.nodes[nid]!;
+    if (!others.includes(n)) return undefined;
+    const key = positionKey(n.fenBefore);
+    const mine = tree.nodes.find((m) => m.isUserMove && m.parent !== null && m.main !== false && positionKey(m.fenBefore) === key);
+    return mine ? t('asideBecause', { move: plyMove(mine.ply, mine.san) }) : undefined;
+  };
+  const otherMove = sel !== 0 && why(sel) !== undefined;
+  // what the last analysis of the user's games says about a move of the tree
+  const found = data.games?.findings ?? [];
+  const flagged = new Map<number, Finding[]>();
+  if (found.length) {
+    for (const n of tree.nodes) {
+      if (n.parent === null) continue;
+      const before = positionKey(n.fenBefore);
+      const after = positionKey(n.fen);
+      const here = found.filter((f) =>
+        f.kind === 'forgot' || f.kind === 'weak' ? f.key === before && f.expected?.uci === n.uci : f.kind === 'gap' ? f.key === after : f.kind === 'short' && f.nodeId === n.id && f.openingId === id,
+      );
+      if (here.length) flagged.set(n.id, here);
+    }
+  }
+  const FLAG: Partial<Record<Finding['kind'], Key>> = { forgot: 'flagForgot', weak: 'flagWeak', gap: 'flagGap', short: 'flagShort' };
+  const flag = (nid: number) => flagged.get(nid)?.map((f) => t(FLAG[f.kind]!)).join(' · ');
+  const selFindings = flagged.get(sel) ?? [];
+  const met = sel === 0 ? undefined : data.games?.stats[positionKey(tree.nodes[sel]!.fen)];
+
+  async function playInstead(nodeId: number) {
+    const n = tree!.nodes[nodeId]!;
+    await chooseMoveIn(repos, id, tree!, positionKey(n.fenBefore), n.uci, Date.now());
+    bump();
+  }
+  const askSub = (nodeId: number) => {
+    setConfirmDelete(false);
+    setSubName(catalogNameAt(catalog, tree, nodeId)?.title ?? `${row.name} (${plyMove(tree.nodes[nodeId]!.ply, tree.nodes[nodeId]!.san)})`);
+  };
+  async function moveToSub(nodeId: number) {
+    const made = await moveBranchToSub(repos, catalog, id, nodeId, subName!.trim(), Date.now());
+    setSubName(undefined);
+    setSelected(undefined);
+    setOpen(new Set());
+    bump();
+    if (made) go({ name: 'opening', id: made.id });
+  }
+  /** Shows the moves that are set aside for another: the first one is selected, the way to every one is opened. */
+  function showOthers() {
+    select(others[0]!.id);
+    setOpen((prev) => new Set([...prev, ...others.flatMap((n) => pathTo(tree!, n.id))]));
+    treeRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }
 
   /** Parks (sets aside) or takes back the branch at a move. Nothing is deleted; the views follow the new tree. */
   async function park(nodeId: number, parked: boolean) {
@@ -113,6 +190,8 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const select = (nodeId: number) => {
     setSelected(nodeId);
     setConfirmDelete(false);
+    setSubName(undefined);
+    setFixing(false);
     setMasters(false);
     setOwnGames(false);
     setMenu(undefined);
@@ -130,6 +209,7 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const selectedMove = () => treeRef.current?.querySelector<HTMLElement>('.notation-tree [aria-selected="true"]') ?? null;
   const focusMove = () => requestAnimationFrame(() => selectedMove()?.focus({ preventScroll: true }));
   const train = () => go({ name: 'drill', ids: [id], practice: branchDue === 0, onlyNodes: [...branchNodes] });
+  const learnOpening = () => go(learnAll ?? { name: 'learn', id });
   const cannotTrain = branch.length === 0 || (branchDue === 0 && !stats?.learned);
   const from = { fen: tree.startFen, ucis: shownIds.map((i) => tree.nodes[i]!.uci) };
 
@@ -146,6 +226,18 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const menuItems: MenuItem[] = [
     item('menu-learn', t('treeLearnFrom'), () => go({ name: 'learn', id, focusNode: sel === 0 ? undefined : sel })),
     ...(sel === 0 ? [] : [item('menu-train', t('treeTrainBranch'), train, { disabled: cannotTrain })]),
+    ...selFindings.map((f) =>
+      f.kind === 'forgot'
+        ? item('menu-mistake-train', t('mistakesTrain'), () => void trainFindings([f]))
+        : f.kind === 'weak'
+          ? item('menu-mistake-fix', t('mistakesFix'), () => setFixing(true))
+          : f.kind === 'gap'
+            ? item('menu-mistake-build', t('mistakesBuild'), () => go({ name: 'build', color: row.color, ucis: [...f.ucis, f.opponent!.uci] }))
+            : item('menu-mistake-extend', t('mistakesExtend'), () => go({ name: 'extend', id, node: f.nodeId! })),
+    ),
+    ...(otherMove
+      ? [item('menu-play-instead', t('playInstead'), () => void playInstead(sel)), item('menu-move-sub', t('moveToSub'), () => askSub(sel))]
+      : []),
     ...(sel === 0 || underParked
       ? []
       : [
@@ -231,8 +323,14 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
             )}
           </section>
           )}
+          <p className="row-actions">
+            <button type="button" className="btn small" onClick={() => go({ name: 'mistakes', openingId: id })} data-testid="find-mistakes">
+              {t('mistakesFind')}
+            </button>
+          </p>
+          <OpeningPlace row={row} rows={rows} />
           <div className="remove-opening-row">
-            <RemoveOpening id={id} onRemoved={() => go({ name: 'home' })} />
+            <RemoveOpening id={id} subs={subs} onRemoved={() => go({ name: 'home' })} />
           </div>
     </>
   );
@@ -253,6 +351,15 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
         </>
       }
     >
+      <FamilyTabs rows={rows} id={id} />
+      {others.length > 0 && (
+        <p className="others-note" role="status" data-testid="others-note">
+          {t('othersOff', { n: others.length })}{' '}
+          <button type="button" className="link-button" onClick={showOthers} data-testid="others-show">
+            {t('othersShow')}
+          </button>
+        </p>
+      )}
       <NameNotice
         row={row}
         tree={tree}
@@ -270,14 +377,14 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
         </div>
         <div className="col-side">
           <div className="phase-row" data-testid="phases">
-            <button className="btn primary" onClick={() => go({ name: 'learn', id })} data-testid="phase-learn" {...tip(t('phaseLearnHint'))}>
+            <button className="btn primary" onClick={learnOpening} data-testid="phase-learn" {...tip(t('phaseLearnHint'))}>
               {t('phaseLearn')}
             </button>
             <button
               className="btn primary"
-              onClick={() => go({ name: 'drill', ids: [id], practice: trainable === 0 })}
+              onClick={() => go({ name: 'drill', ids, practice: trainable === 0 })}
               data-testid="phase-drill"
-              {...tipOff(lines.length === 0 || (trainable === 0 && !stats?.learned), lines.length === 0 ? t('tipAllAside') : t('tipLearnFirstTrain'), trainable > 0 ? t('dueCount', { n: trainable }) : t('practiseAnytime'))}>
+              {...tipOff((lines.length === 0 && !subs) || (trainable === 0 && !whole.learned), lines.length === 0 && !subs ? t('tipAllAside') : t('tipLearnFirstTrain'), trainable > 0 ? t('dueCount', { n: trainable }) : t('practiseAnytime'))}>
               {t('phaseDrill')}
               {trainable > 0 && <span className="phase-count">{trainable}</span>}
             </button>
@@ -316,6 +423,16 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
                     {t('treeTrainBranch')}
                   </button>
                 )}
+                {otherMove && (
+                  <>
+                    <button className="btn small" onClick={() => void playInstead(sel)} data-testid="tree-play-instead" {...tip(why(sel)!)}>
+                      {t('playInstead')}
+                    </button>
+                    <button className="btn ghost small" onClick={() => askSub(sel)} data-testid="tree-move-sub" {...tip(why(sel)!)}>
+                      {t('moveToSub')}
+                    </button>
+                  </>
+                )}
                 {sel !== 0 && !underParked && (
                   <button className="btn ghost small" onClick={() => void park(sel, !own)} data-testid={own ? 'tree-restore' : 'tree-park'} {...tip(own ? t('tipRestore') : t('tipPark'))}>
                     {own ? t('treeRestore') : t('treePark')}
@@ -330,6 +447,44 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
                   {t('treeMore')} ▾
                 </button>
               </div>
+              {met && met.games >= MET_GAMES && (
+                <p className="muted small met-line" data-testid="met-line">
+                  {t('metLine', { n: met.games, s: met.scored ? Math.round((met.points / met.scored) * 100) : 0, m: met.left })}
+                </p>
+              )}
+              {selFindings.length > 0 && (
+                <ul className="finding-list in-tree" data-testid="tree-findings">
+                  {selFindings.map((f) => (
+                    <FindingCard key={f.kind + f.key + (f.opponent?.uci ?? '')} f={f} color={row.color} onTrain={() => void trainFindings([f])} fix={[fixing, setFixing]} />
+                  ))}
+                </ul>
+              )}
+              {otherMove && (
+                <p className="muted small aside-why" data-testid="aside-why">
+                  {why(sel)}
+                </p>
+              )}
+              {subName !== undefined && otherMove && (
+                <form
+                  className="tree-delete-ask"
+                  data-testid="move-sub-ask"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (subName.trim()) void moveToSub(sel);
+                  }}
+                >
+                  <label className="field">
+                    <span>{t('conflictSubName')}</span>
+                    <input value={subName} onChange={(e) => setSubName(e.target.value)} data-testid="move-sub-name" autoFocus />
+                  </label>
+                  <button type="submit" className="btn primary small" data-testid="move-sub-yes" {...tipOff(!subName.trim(), t('tipGroupName'))}>
+                    {t('moveToSubYes')}
+                  </button>
+                  <button type="button" className="btn ghost small" onClick={() => setSubName(undefined)}>
+                    {t('cancel')}
+                  </button>
+                </form>
+              )}
               {confirmDelete && sel !== 0 && (
                 <div
                   className="tree-delete-ask"
@@ -379,6 +534,8 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
               open={open}
               onToggle={toggle}
               mark={(nid) => moveMark(tree, nid, cards)}
+              hint={why}
+              flag={flag}
               label={t('treeTitle')}
               menu={{ label: t('treeActions'), openFor: menu === 'move' ? sel : undefined, onOpen: () => setMenu('move') }}
               onDelete={() => setConfirmDelete(true)}

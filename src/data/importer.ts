@@ -11,7 +11,11 @@ import { studyUrl } from '../core/lichess';
 import { findConflicts, trainableNodeIds } from '../core/repertoireChoice';
 import type { Repos, UserOpeningRow } from './repositories';
 import { factsOf, findTwin, mergeIntoOpening, namesIn } from './existingOpenings';
-import type { MergeResult } from './existingOpenings';
+import type { MergeResult, StoredOpening } from './existingOpenings';
+import { divideIncoming, findMergeConflicts } from '../core/mergeConflicts';
+import type { ConflictChoice, MergeConflict } from '../core/mergeConflicts';
+import { catalogNameAt, saveAsSub } from './subOpenings';
+import type { NewSub } from './subOpenings';
 import type { Kinship } from '../core/sameOpening';
 
 export interface ImportCandidate {
@@ -75,6 +79,37 @@ export function forceColor(cands: ImportCandidate[], color: Color): ImportCandid
   return cands.map((c) => ({ ...c, color }));
 }
 
+/** One choice of side for all the chapters of a study: a colour, or each chapter as its author wrote it. */
+export type SideForAll = Color | 'author';
+
+/** A chapter with moves to train: the others cannot be imported. */
+export const isPlayable = (c: ImportCandidate): boolean => c.include || (c.chapter.supported && (buildTree(c.chapter.game, 'white')?.nodes.length ?? 0) > 1);
+
+/**
+ * The side a chapter gets from the choice for all. "As the author wrote them": the side the study is set to; where it
+ * does not say, the app's suggestion; and White when there is nothing to go by, so that no chapter is left unanswered.
+ */
+export const sideFor = (c: ImportCandidate, all: SideForAll): Color => (all === 'author' ? (c.chapter.meta.orientation ?? c.suggested ?? 'white') : all);
+
+export function applySideForAll(cands: ImportCandidate[], all: SideForAll): ImportCandidate[] {
+  return all === 'author' ? cands.flatMap((c) => forceColor([c], sideFor(c, all))) : forceColor(cands, all);
+}
+
+/** A picked chapter no longer has the side the choice for all gave it. */
+export const differsFromAll = (c: ImportCandidate, all: SideForAll | null): boolean => all !== null && c.color !== sideFor(c, all);
+export const isMixed = (cands: readonly ImportCandidate[], all: SideForAll | null): boolean => cands.some((c) => c.include && differsFromAll(c, all));
+
+/** Pick every chapter that can be imported, or none. */
+export function includeAll(cands: ImportCandidate[], include: boolean): ImportCandidate[] {
+  return cands.map((c) => ({ ...c, include: include && isPlayable(c) }));
+}
+
+/** The side every picked chapter has, or null when they differ, one is unanswered or none is picked. */
+export function commonSide(cands: readonly ImportCandidate[]): Color | null {
+  const sides = new Set(cands.filter((c) => c.include).map((c) => c.color));
+  return sides.size === 1 ? [...sides][0]! : null;
+}
+
 export interface ImportSource {
   kind: 'study' | 'chapter' | 'pgn';
   studyId?: string;
@@ -100,11 +135,32 @@ export interface PlannedOpening {
   /** The same study or chapter is already here: it is used as it is. */
   reuse?: UserOpeningRow;
   /** The user already has the same opening (or a related one) in this colour. `canMerge`: its tree can take these moves. */
-  twin?: { row: UserOpeningRow; canMerge: boolean; kinship: Kinship };
+  twin?: Twin;
 }
 
-/** What the user chose for an opening that is already there: add the new lines to it, or save a separate one. */
-export type ClashChoice = 'merge' | 'separate';
+export interface Twin {
+  row: UserOpeningRow;
+  canMerge: boolean;
+  kinship: Kinship;
+  /** Positions where adding the lines meets another move of the user's. */
+  conflicts: MergeConflict[];
+  /** The name suggested for a sub-opening, from the catalog. */
+  subName: string;
+  /** The opening a sub-opening of this one would hang under (the twin's parent when it has one). */
+  parentName: string;
+}
+
+/**
+ * What the user chose for an opening that is already there: add the new lines to it, save a separate one, or save a
+ * sub-opening of it.
+ */
+export type ClashChoice = 'merge' | 'separate' | 'sub';
+
+/** With 'merge': what to do in each position with another move, and the name of a sub-opening made for some of them. */
+export interface Resolution {
+  conflicts: Readonly<Record<string, ConflictChoice | undefined>>;
+  subName: string;
+}
 
 /**
  * Plan the openings for chosen chapters: one per colour, the chapters of that colour merged. Nothing is saved here.
@@ -157,49 +213,83 @@ export async function planImport(repos: Repos, catalog: Catalog, candidates: Imp
       continue;
     }
     const twin = await findTwin(repos, catalog, factsOf(catalog, color, base.catalogOpeningId, merged.startFen, treePositionKeys(merged.nodes)));
-    out.push(twin ? { ...base, twin: { row: twin.opening.row, kinship: twin.kinship, canMerge: mergeTree(twin.opening.tree, merged) !== undefined } } : base);
+    out.push(twin ? { ...base, twin: await twinOf(repos, catalog, twin, merged, name) } : base);
   }
   return out;
 }
 
+/** What the user needs to know about the opening they already have, before choosing. */
+export async function twinOf(repos: Repos, catalog: Catalog, found: { opening: StoredOpening; kinship: Kinship }, incoming: OpeningTree, name: string): Promise<Twin> {
+  const { row, tree } = found.opening;
+  const canMerge = mergeTree(tree, incoming) !== undefined;
+  const conflicts = canMerge ? findMergeConflicts(tree, incoming) : [];
+  const parent = row.parentId === null ? row : ((await repos.openings.get(row.parentId)) ?? row);
+  const subName = (conflicts[0] && catalogNameAt(catalog, incoming, conflicts[0].theirs.node)?.title) ?? name;
+  return { row, kinship: found.kinship, canMerge, conflicts, subName, parentName: parent.name };
+}
+
 /**
- * Save a plan. A `twin` is merged into the user's opening when the choice is 'merge', otherwise saved as a separate
- * opening with a name that no opening of that colour has. Every twin needs a choice.
+ * Save a plan. A `twin` is merged into the user's opening when the choice is 'merge' (in each conflicting position as
+ * `resolutions` says), saved as a sub-opening of it for 'sub', and otherwise saved as a separate opening with a name that
+ * no opening of that colour has. Every twin needs a choice.
  */
-export async function commitImport(repos: Repos, planned: PlannedOpening[], choices: readonly (ClashChoice | undefined)[], now: number): Promise<ImportResult> {
-  const result: ImportResult = { ids: [], created: 0, alternatives: 0, merged: [] };
+export async function commitImport(
+  repos: Repos,
+  planned: PlannedOpening[],
+  choices: readonly (ClashChoice | undefined)[],
+  now: number,
+  /** Needed for sub-openings (their names come from the catalog), and what was chosen in conflicting positions. */
+  more: { catalog?: Catalog; resolutions?: readonly (Resolution | undefined)[] } = {},
+): Promise<ImportResult> {
+  const { catalog, resolutions = [] } = more;
+  const result: ImportResult = { ids: [], created: 0, alternatives: 0, merged: [], subs: [] };
   for (const [i, p] of planned.entries()) {
     if (p.reuse) {
       result.ids.push(p.reuse.id);
       continue;
     }
+    const opening = {
+      name: p.name,
+      catalogOpeningId: p.catalogOpeningId,
+      sourceKind: p.kind,
+      sourceStudyId: p.studyId,
+      sourceChapterId: p.chapterId,
+      sourceUrl: p.sourceUrl,
+      author: p.author,
+    };
     if (p.twin) {
       const choice = choices[i];
       if (!choice) throw new Error('Choose what to do with an opening that already exists first');
+      /** A sub-opening next to (or under) the twin, shown first afterwards: it is what the user just imported. */
+      const addSub = async (tree: OpeningTree, name: string, under: boolean) => {
+        if (!catalog) throw new Error('A sub-opening needs the catalog');
+        const node = p.twin!.conflicts[0]?.theirs.node;
+        const catalogOpeningId = (!under && node !== undefined && catalogNameAt(catalog, p.tree, node)?.opening.id) || p.catalogOpeningId;
+        const sub = await saveAsSub(repos, catalog, { beside: p.twin!.row, under, tree, opening: { ...opening, name, catalogOpeningId } }, now);
+        result.ids.unshift(sub.id);
+        result.created++;
+        result.alternatives += findConflicts(tree).length;
+        result.subs.push(sub);
+      };
+      if (choice === 'sub') {
+        await addSub(p.tree, p.name, true);
+        continue;
+      }
       if (choice === 'merge' && p.twin.canMerge) {
-        const merge = await mergeIntoOpening(repos, p.twin.row.id, p.tree, now);
+        const res = resolutions[i];
+        const { sub, rest } = divideIncoming(p.tree, p.twin.conflicts, res?.conflicts ?? {});
+        const switched = p.twin.conflicts.filter((c) => res?.conflicts[c.key] === 'switch');
+        const merge = rest ? await mergeIntoOpening(repos, p.twin.row.id, rest, now, switched) : undefined;
         if (merge) {
           result.ids.push(p.twin.row.id);
           result.merged.push({ id: p.twin.row.id, name: p.twin.row.name, result: merge });
-          continue;
         }
+        if (sub) await addSub(sub, res?.subName.trim() || p.twin.subName, false);
+        if (merge || sub) continue;
       }
     }
     const name = uniqueOpeningName(p.name, await namesIn(repos, p.color));
-    const id = await repos.openings.create(
-      {
-        name,
-        color: p.color,
-        catalogOpeningId: p.catalogOpeningId,
-        sourceKind: p.kind,
-        sourceStudyId: p.studyId,
-        sourceChapterId: p.chapterId,
-        sourceUrl: p.sourceUrl,
-        author: p.author,
-      },
-      p.tree,
-      now,
-    );
+    const id = await repos.openings.create({ ...opening, name, color: p.color }, p.tree, now);
     result.ids.push(id);
     result.created++;
     result.alternatives += p.alternatives;
@@ -214,6 +304,8 @@ export interface ImportResult {
   alternatives: number;
   /** Openings the new lines were added to, with what that added. */
   merged: { id: number; name: string; result: MergeResult }[];
+  /** Sub-openings that were made. */
+  subs: NewSub[];
 }
 
 /** Moves of a line that should become practice cards. */

@@ -1,4 +1,8 @@
+import { useState } from 'react';
+import { childrenOf, familyIds, shortName, sumStats, topLevel } from '../core/family';
+import type { UserOpeningRow } from '../data/repositories';
 import { useApp } from './app';
+import { familyLearn, NewGroupForm } from './FamilyUi';
 import { Page } from './components';
 import { OpeningCard } from './OpeningCard';
 import { useCoverageJob } from './extendUi';
@@ -14,8 +18,27 @@ export function RepertoirePage() {
     return { rows, stats, newToday, coverages };
   }, [version]);
   useCoverageJob(data?.rows, data?.coverages);
+  const [newGroup, setNewGroup] = useState(false);
+  /** The openings whose sub-openings are shown. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set());
   if (!data) return <main className="page" />;
   const newAllowance = Math.max(0, settings.newPerDay - data.newToday);
+  const card = (o: UserOpeningRow, parent?: string) => {
+    const ids = familyIds(data.rows, o.id);
+    return (
+      <OpeningCard
+        key={o.id}
+        o={o}
+        title={parent === undefined ? o.name : shortName(o.name, parent)}
+        ids={ids}
+        stats={ids.length > 1 || o.sourceKind === 'group' ? { id: o.id, ...sumStats(data.stats, ids) } : data.stats.get(o.id)}
+        learn={ids.length > 1 ? familyLearn(ids, data.stats, o.id) : undefined}
+        newAllowance={newAllowance}
+        coverage={data.coverages.get(o.id)?.coverage}
+        removable
+      />
+    );
+  };
 
   return (
     <Page
@@ -24,10 +47,12 @@ export function RepertoirePage() {
       menu={[
         { label: t('cleanupButton'), testId: 'cleanup-from-repertoire', run: () => go({ name: 'cleanup' }) },
         { label: t('buildRepertoire'), testId: 'build-from-repertoire', run: () => go({ name: 'build' }) },
+        { label: t('newGroup'), testId: 'new-group-open', run: () => setNewGroup(true) },
       ]}
     >
+      {newGroup && <NewGroupForm onClose={() => setNewGroup(false)} />}
       {(['white', 'black'] as Color[]).map((color) => {
-        const mine = data.rows.filter((r) => r.color === color);
+        const mine = topLevel(data.rows.filter((r) => r.color === color));
         return (
           <section key={color} aria-labelledby={`rep-${color}`} data-testid={`rep-${color}`}>
             <h2 id={`rep-${color}`} className="rep-heading">
@@ -43,9 +68,26 @@ export function RepertoirePage() {
               </div>
             ) : (
               <div className="card-grid mine">
-                {mine.map((o) => (
-                  <OpeningCard key={o.id} o={o} stats={data.stats.get(o.id)} newAllowance={newAllowance} coverage={data.coverages.get(o.id)?.coverage} removable />
-                ))}
+                {mine.map((o) => {
+                  const subs = childrenOf(data.rows, o.id);
+                  if (subs.length === 0) return card(o);
+                  const open = unfolded.has(o.id);
+                  return (
+                    <div key={o.id} className={`family${open ? ' open' : ''}`} data-testid="family">
+                      {card(o)}
+                      <button
+                        type="button"
+                        className="link-button sub-toggle"
+                        aria-expanded={open}
+                        onClick={() => setUnfolded((set) => new Set(open ? [...set].filter((i) => i !== o.id) : [...set, o.id]))}
+                        data-testid="sub-toggle"
+                      >
+                        <span aria-hidden>{open ? '▾' : '▸'}</span> {t('subCount', { n: subs.length })}
+                      </button>
+                      {open && <div className="sub-cards">{subs.map((c) => card(c, o.name))}</div>}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>

@@ -37,6 +37,8 @@ const MARK: Record<MoveKind, string> = { good: '', inaccuracy: '?!', mistake: '?
 const KIND_KEY: Record<MoveKind, Key> = { good: 'kindGood', inaccuracy: 'kindInaccuracy', mistake: 'kindMistake', blunder: 'kindBlunder' };
 /** How many moves of an engine line are put in when it is clicked. */
 const LINE_PLIES = 8;
+/** The computer's first, second and third suggestion, each drawn its own way. */
+const ENGINE_ROLES = ['main', 'second', 'third'] as const;
 
 interface Where {
   tree: AnalysisTree;
@@ -101,8 +103,8 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
       engineOn
         ? live.lines.flatMap((l, i) => {
             const m = l.move;
-            return m.length >= 4 ? [{ orig: m.slice(0, 2), dest: m.slice(2, 4), color: (i === 0 ? 'green' : 'blue') as 'green' | 'blue' }] : [];
-          })
+            return m.length >= 4 ? [{ orig: m.slice(0, 2), dest: m.slice(2, 4), role: ENGINE_ROLES[Math.min(i, 2)]! }] : [];
+          }).reverse() // the best is drawn last, on top
         : [],
     [live.lines, engineOn],
   );
@@ -143,8 +145,8 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
   const flagged = nextMain !== undefined ? entryOf(nextMain) : undefined;
   const reviewShapes = flagged && flagged.kind !== 'good' && flagged.bestUci
     ? [
-        { orig: tree.nodes[nextMain!]!.uci.slice(0, 2), dest: tree.nodes[nextMain!]!.uci.slice(2, 4), color: 'red' as const },
-        { orig: flagged.bestUci.slice(0, 2), dest: flagged.bestUci.slice(2, 4), color: 'green' as const },
+        { orig: tree.nodes[nextMain!]!.uci.slice(0, 2), dest: tree.nodes[nextMain!]!.uci.slice(2, 4), role: 'played' as const },
+        { orig: flagged.bestUci.slice(0, 2), dest: flagged.bestUci.slice(2, 4), role: 'main' as const },
       ]
     : undefined;
   const mine = (e: ReviewEntry) => !route.review || e.by === route.review;
@@ -278,7 +280,7 @@ export function AnalysisPage({ route }: { route: AnalysisRoute }) {
     bump();
     flash(t('analysisSaved', { name: label }));
   }
-  const openings = useAsync(() => repos.openings.list(), [version]);
+  const openings = useAsync(async () => (await repos.openings.list()).filter((r) => r.sourceKind !== 'group'), [version]);
   async function addToExisting() {
     const id = Number(target);
     const row = openings.data?.find((o) => o.id === id);

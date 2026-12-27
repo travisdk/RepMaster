@@ -1,3 +1,4 @@
+import type { Evaluation } from '../core/mistakes';
 import { gameSource } from '../core/gameSource';
 import type { GameSource } from '../core/gameSource';
 import type { MoveNotation } from '../core/figurines';
@@ -12,6 +13,7 @@ import { endOfLocalDay, newCardState, reviewCard, startOfLocalDay } from '../cor
 import { TACTICS_PER_DAY_DEFAULT, TACTICS_START_LEVEL } from '../core/puzzle';
 import type { Puzzle } from '../core/puzzleData';
 import type { CardState } from '../core/srs';
+import { START_FEN } from '../core/chessutil';
 import type { Color, MoveNodeData, MoveSource, OpeningTree, Shape } from '../core/types';
 import { normalizeChoices, positionKey } from '../core/repertoireChoice';
 import { parseUcis } from '../core/gameRecord';
@@ -21,6 +23,463 @@ import type { Passes } from '../core/learnFlow';
 import type { ModelGamesResult, ModelGamesStore } from '../core/modelGames';
 import type { GamesTab } from '../core/importChoice';
 import type { Accent, BoardColors, Theme } from '../core/appearance';
+import packageJson from '../../package.json' with { type: 'json' };
+import { Clock, stampOf } from '../core/sync/clock';
+import { canonical, isCard, openingOf, recordId, SYNCED_SETTINGS, winners } from '../core/sync/record';
+import type { Data, Kind, SyncRecord } from '../core/sync/record';
+import { CARD_FIELDS, extractOpening, LOG_FIELDS, logKey, nodePaths, OPENING_FIELDS, pick, projectOpening } from '../core/sync/opening';
+import type { Entry, OpeningRows, Row } from '../core/sync/opening';
+import { ANALYSIS_FIELDS, GAME_FIELDS, PACK_FORMAT, PACK_VERSION, parsePack, PUZZLE_CARD_FIELDS, STARRED_FIELDS } from '../core/sync/pack';
+import type { SyncPack } from '../core/sync/pack';
+
+// ---------------------------------------------------------------- synchronisation
+//
+// EVERY write to a synchronised table goes through SyncStore.write (the repositories below), which stamps what changed.
+// Synchronised: user_opening, move_node, review_card, review_log, learned_line, opening_stop, puzzle_card,
+// puzzle_solved, puzzle_log, saved_analysis, played_game, starred_master_game and the settings in SYNCED_SETTINGS.
+
+/** A new id that is the same thing on every device. */
+function newUid(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** A table outside the openings: how its rows are named on every device. */
+interface FlatTable {
+  kind: Kind;
+  table: string;
+  /** SQL giving the row's key. */
+  key: string;
+  fields: readonly string[];
+  /** The time of a row that was there before synchronisation (column name); settings have none. */
+  time: string;
+  /** Names of the apply lists: rows to remove, rows to write. */
+  drop: string;
+  put: string;
+}
+
+const FLAT: FlatTable[] = [
+  { kind: 'puzzle_card', table: 'puzzle_card', key: 'puzzle_id', fields: PUZZLE_CARD_FIELDS, time: 'created_at', drop: 'dropPuzzleCards', put: 'puzzleCards' },
+  { kind: 'puzzle_solved', table: 'puzzle_solved', key: 'puzzle_id', fields: ['solved_at'], time: 'solved_at', drop: 'dropSolved', put: 'solved' },
+  { kind: 'puzzle_log', table: 'puzzle_log', key: `puzzle_id || '|' || at || '|' || kind || '|' || correct`, fields: ['puzzle_id', 'correct', 'kind', 'at'], time: 'at', drop: 'dropPuzzleLog', put: 'puzzleLog' },
+  { kind: 'analysis', table: 'saved_analysis', key: 'uid', fields: ANALYSIS_FIELDS, time: 'updated_at', drop: 'dropAnalyses', put: 'analyses' },
+  { kind: 'game', table: 'played_game', key: 'uid', fields: GAME_FIELDS, time: 'updated_at', drop: 'dropGames', put: 'games' },
+  { kind: 'starred', table: 'starred_master_game', key: 'id', fields: STARRED_FIELDS, time: 'saved_at', drop: 'dropStarred', put: 'starred' },
+  { kind: 'setting', table: 'settings', key: 'key', fields: ['value'], time: '', drop: 'dropSettings', put: 'settings' },
+];
+const flatTable = (kind: Kind) => FLAT.find((f) => f.kind === kind)!;
+
+/** What a write may have changed. */
+interface Touched {
+  /** Openings (local ids) to compare as a whole: anything in them may have changed, moves included. */
+  openings?: number[];
+  /** Single things in an opening, when the tree has not changed. */
+  cards?: { opening: number; nodes: number[] }[];
+  log?: number[];
+  lines?: { opening: number; leaf: number }[];
+  stops?: { opening: number; posKey: string }[];
+  /** Rows of other tables by their key (see FLAT). */
+  flat?: [Kind, string][];
+}
+
+/** One write lock per database: a write and its stamp are never mixed with another write or a merge. */
+const locks = new WeakMap<SqlDriver, Promise<unknown>>();
+
+/** The changes collected for one statement (see the sync_apply trigger in schema.ts). */
+class Batch {
+  private records: SqlValue[][] = [];
+  private lists: Record<string, unknown[]> = {};
+  private seq: number;
+
+  private constructor(
+    readonly clock: Clock,
+    private readonly expect: string,
+    seq: number,
+    readonly now: number,
+  ) {
+    this.seq = seq;
+  }
+
+  static async start(db: SqlDriver, now: number): Promise<Batch> {
+    const rows = await db.select<{ key: string; value: string }>(`SELECT key, value FROM meta WHERE key IN ('device_id', 'sync_clock', 'sync_seq')`);
+    const meta = new Map(rows.map((r) => [r.key, r.value]));
+    return new Batch(new Clock(meta.get('device_id')!, meta.get('sync_clock') ?? ''), meta.get('sync_clock') ?? '', Number(meta.get('sync_seq') ?? 0), now);
+  }
+
+  get changes(): number {
+    return this.records.length;
+  }
+
+  stamp(): string {
+    return this.clock.next(this.now);
+  }
+
+  record(r: SyncRecord): void {
+    this.records.push([r.kind, r.key, openingOf(r), r.stamp, r.deleted ? 1 : 0, r.epoch, r.review, canonical(r.data), ++this.seq]);
+  }
+
+  add(list: string, ...items: unknown[]): void {
+    const l = (this.lists[list] ??= []);
+    for (const item of items) l.push(item);
+  }
+
+  /** Stamp a row that is new or has changed. */
+  put(entry: Entry, previous: SyncRecord | undefined): SyncRecord {
+    const stamp = this.stamp();
+    const data = entry.kind === 'node' ? { ...entry.data, born: previous?.data?.born ?? stamp } : entry.data;
+    const card = isCard(entry.kind);
+    let review = '';
+    if (card && data.last_review !== null) {
+      review = previous && !previous.deleted && previous.data?.last_review === data.last_review ? previous.review : stamp;
+    }
+    const epoch = card && previous ? (previous.deleted ? previous.stamp : previous.epoch) : '';
+    const next: SyncRecord = { kind: entry.kind, key: entry.key, stamp, deleted: false, epoch, review, data };
+    this.record(next);
+    return next;
+  }
+
+  remove(previous: SyncRecord): SyncRecord {
+    const stamp = this.stamp();
+    const keeps = previous.kind === 'opening' || previous.kind === 'node';
+    const next: SyncRecord = { ...previous, stamp, deleted: true, epoch: isCard(previous.kind) ? stamp : '', review: '', data: keeps ? previous.data : null };
+    this.record(next);
+    return next;
+  }
+
+  /** Write everything in one atomic statement. */
+  async apply(db: SqlDriver): Promise<void> {
+    if (this.records.length === 0) return;
+    const ops = { ...this.lists, records: this.records, expect: this.expect, clock: this.clock.last(), seq: String(this.seq) };
+    await db.execute(`INSERT INTO sync_apply (ops) VALUES (?)`, [JSON.stringify(ops)]);
+  }
+}
+
+interface LocalOpening {
+  id: number;
+  rows: OpeningRows;
+}
+
+/** A change of data does not count when only `born` differs: the rows do not hold it. */
+const sameData = (a: Data, b: Data) => canonical({ ...a, born: null }) === canonical({ ...b, born: null });
+
+export class SyncStore {
+  constructor(
+    private db: SqlDriver,
+    private now: () => number = Date.now,
+  ) {}
+
+  private locked<T>(run: () => Promise<T>): Promise<T> {
+    const result = (locks.get(this.db) ?? Promise.resolve()).then(run);
+    locks.set(
+      this.db,
+      result.catch(() => undefined),
+    );
+    return result;
+  }
+
+  /** Run a write and stamp what it changed. `touched` is asked before the write runs (removed rows are still there). */
+  write<T>(touched: Touched | ((result: T) => Touched), run: () => Promise<T>): Promise<T> {
+    return this.locked(async () => {
+      const before = typeof touched === 'function' ? undefined : await this.uids(touched.openings ?? []);
+      const result = await run();
+      const t = typeof touched === 'function' ? touched(result) : touched;
+      const batch = await Batch.start(this.db, this.now());
+      const uids = before ?? (await this.uids(t.openings ?? []));
+      for (const uid of uids) await this.diffOpening(batch, uid);
+      await this.stampRows(batch, t);
+      await batch.apply(this.db);
+      return result;
+    });
+  }
+
+  private async uids(ids: number[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.select<{ uid: string }>(`SELECT uid FROM user_opening WHERE id IN (SELECT value FROM json_each(?))`, [JSON.stringify(ids)]);
+    return rows.map((r) => r.uid);
+  }
+
+  private async records(where: string, params: SqlValue[] = []): Promise<SyncRecord[]> {
+    const rows = await this.db.select<{ kind: Kind; key: string; stamp: string; deleted: number; epoch: string; review: string; data: string }>(
+      `SELECT kind, key, stamp, deleted, epoch, review, data FROM sync_record ${where}`,
+      params,
+    );
+    return rows.map((r) => ({ kind: r.kind, key: r.key, stamp: r.stamp, deleted: r.deleted === 1, epoch: r.epoch, review: r.review, data: JSON.parse(r.data) as Data | null }));
+  }
+
+  private async openingRows(uid: string): Promise<LocalOpening | undefined> {
+    const op = (await this.db.select<Row>(`SELECT * FROM user_opening WHERE uid = ?`, [uid]))[0];
+    if (!op) return undefined;
+    const id = Number(op.id);
+    const of = (table: string) => this.db.select<Row>(`SELECT * FROM ${table} WHERE user_opening_id = ?`, [id]);
+    return {
+      id,
+      rows: {
+        opening: pick(op, OPENING_FIELDS),
+        nodes: await of('move_node'),
+        cards: await of('review_card'),
+        log: await of('review_log'),
+        lines: await of('learned_line'),
+        stops: await of('opening_stop'),
+      },
+    };
+  }
+
+  /** Put the rows of an opening as its records give them in the batch (or take the opening out). */
+  private materialize(batch: Batch, uid: string, rows: OpeningRows | null, localId: number): void {
+    batch.add('clear', localId);
+    if (!rows) {
+      batch.add('drop', localId);
+      return;
+    }
+    const o = rows.opening;
+    batch.add('openings', [localId, uid, ...OPENING_FIELDS.map((f) => o[f])]);
+    for (const n of rows.nodes) batch.add('nodes', [localId, ...NODE_COLS.slice(1).map((c) => n[c])]);
+    for (const c of rows.cards) batch.add('cards', [localId, c.node_idx, ...CARD_FIELDS.map((f) => c[f])]);
+    for (const l of rows.log) batch.add('log', [localId, l.node_idx, ...LOG_FIELDS.map((f) => l[f])]);
+    for (const l of rows.lines) batch.add('lines', [localId, l.leaf_idx, l.learned_at]);
+    for (const s of rows.stops) batch.add('stops', [localId, s.pos_key]);
+  }
+
+  /** Compare an opening's rows with what its records give, and stamp the difference. */
+  private async diffOpening(batch: Batch, uid: string): Promise<void> {
+    const local = await this.openingRows(uid);
+    const stored = await this.records(`WHERE uid = ?`, [uid]);
+    const records = new Map(stored.map((r) => [recordId(r.kind, r.key), r]));
+    const projected = projectOpening(stored);
+    const before = projected ? extractOpening(uid, projected) : new Map<string, Entry>();
+    const after = local ? extractOpening(uid, local.rows) : new Map<string, Entry>();
+    const change = (r: SyncRecord) => records.set(recordId(r.kind, r.key), r);
+
+    for (const [id, entry] of after) {
+      const was = before.get(id);
+      if (!was || !sameData(was.data, entry.data)) change(batch.put(entry, records.get(id)));
+    }
+    // A removed opening takes one tombstone; its content is kept, so that a newer change elsewhere brings it back whole
+    const gone = local ? [...before.keys()].filter((id) => !after.has(id)) : before.size ? [recordId('opening', `${uid}|`)] : [];
+    for (const id of gone) change(batch.remove(records.get(id)!));
+
+    // Records that had no rows (of a move that was not there) get them when the move is made again
+    if (local && batch.changes) {
+      const rows = projectOpening([...records.values()]);
+      if (rows && [...extractOpening(uid, rows).keys()].some((id) => !after.has(id))) this.materialize(batch, uid, rows, local.id);
+    }
+  }
+
+  /** Stamp single rows: a row that is there and differs gets a new stamp, a row that is gone gets a tombstone. */
+  private async stampRows(batch: Batch, t: Touched): Promise<void> {
+    const wanted: { kind: Kind; key: string; data: Data | null }[] = [];
+    const openings = new Map<number, { uid: string; paths: Map<number, string> }>();
+    const opening = async (id: number) => {
+      let o = openings.get(id);
+      if (!o) {
+        const uid = (await this.uids([id]))[0];
+        if (uid === undefined) return undefined;
+        const nodes = await this.db.select<Row>(`SELECT idx, parent_idx, uci, san FROM move_node WHERE user_opening_id = ?`, [id]);
+        openings.set(id, (o = { uid, paths: nodePaths(nodes) }));
+      }
+      return o;
+    };
+    for (const c of t.cards ?? []) {
+      const o = await opening(c.opening);
+      if (!o) continue;
+      const rows = await this.db.select<Row>(`SELECT * FROM review_card WHERE user_opening_id = ? AND node_idx IN (SELECT value FROM json_each(?))`, [c.opening, JSON.stringify(c.nodes)]);
+      for (const r of rows) {
+        const path = o.paths.get(Number(r.node_idx));
+        if (path !== undefined) wanted.push({ kind: 'card', key: `${o.uid}|${path}`, data: pick(r, CARD_FIELDS) });
+      }
+    }
+    for (const id of t.log ?? []) {
+      const r = (await this.db.select<Row>(`SELECT * FROM review_log WHERE id = ?`, [id]))[0];
+      const o = r && (await opening(Number(r.user_opening_id)));
+      const path = o?.paths.get(Number(r!.node_idx));
+      if (o && path !== undefined) wanted.push({ kind: 'log', key: logKey(o.uid, path, r!), data: pick(r!, LOG_FIELDS) });
+    }
+    for (const l of t.lines ?? []) {
+      const o = await opening(l.opening);
+      const path = o?.paths.get(l.leaf);
+      const r = (await this.db.select<Row>(`SELECT * FROM learned_line WHERE user_opening_id = ? AND leaf_idx = ?`, [l.opening, l.leaf]))[0];
+      if (o && path !== undefined) wanted.push({ kind: 'line', key: `${o.uid}|${path}`, data: r ? pick(r, ['learned_at']) : null });
+    }
+    for (const s of t.stops ?? []) {
+      const uid = (await this.uids([s.opening]))[0];
+      const r = await this.db.select(`SELECT 1 FROM opening_stop WHERE user_opening_id = ? AND pos_key = ?`, [s.opening, s.posKey]);
+      if (uid !== undefined) wanted.push({ kind: 'stop', key: `${uid}|${s.posKey}`, data: r.length ? {} : null });
+    }
+    for (const [kind, key] of t.flat ?? []) {
+      const f = flatTable(kind);
+      const r = (await this.db.select<Row>(`SELECT * FROM ${f.table} WHERE ${f.key} = ?`, [key]))[0];
+      wanted.push({ kind, key, data: r ? pick(r, f.fields) : null });
+    }
+    for (const w of wanted) {
+      const previous = (await this.records(`WHERE kind = ? AND key = ?`, [w.kind, w.key]))[0];
+      if (w.data === null) {
+        if (previous && !previous.deleted) batch.remove(previous);
+      } else if (!previous || previous.deleted || canonical(previous.data) !== canonical(w.data)) {
+        batch.put({ kind: w.kind, key: w.key, data: w.data }, previous);
+      }
+    }
+  }
+
+  private flatRows(f: FlatTable): Promise<Row[]> {
+    const only = f.kind === 'setting' ? ` WHERE key IN (${SYNCED_SETTINGS.map((k) => `'${k}'`).join(',')})` : '';
+    return this.db.select<Row>(`SELECT *, ${f.key} AS sync_key FROM ${f.table}${only}`);
+  }
+
+  /**
+   * Give data from before synchronisation its records, stamped with the rows' own times, so that any change made
+   * afterwards on any device is newer. Runs once, after the migration; the result is written in one statement.
+   */
+  backfill(): Promise<void> {
+    return this.locked(async () => {
+      if ((await this.db.select(`SELECT 1 FROM meta WHERE key = 'sync_backfilled'`)).length) return;
+      const batch = await Batch.start(this.db, 0);
+      const device = (await this.db.select<{ value: string }>(`SELECT value FROM meta WHERE key = 'device_id'`))[0]!.value;
+      let n = 0;
+      const old = (entry: Entry, time: number): void => {
+        const stamp = stampOf(time, n++ % 1_000_000, device);
+        const last = isCard(entry.kind) ? (entry.data.last_review as number | null) : null;
+        const data = entry.kind === 'node' ? { ...entry.data, born: stamp } : entry.data;
+        batch.record({ kind: entry.kind, key: entry.key, stamp, deleted: false, epoch: '', review: last === null ? '' : stampOf(last, 0, device), data });
+        batch.clock.see(stamp);
+      };
+      for (const { uid } of await this.db.select<{ uid: string }>(`SELECT uid FROM user_opening ORDER BY id`)) {
+        const local = (await this.openingRows(uid))!;
+        const created = Number(local.rows.opening.created_at);
+        for (const e of extractOpening(uid, local.rows).values()) {
+          old(e, Number(e.data.last_review ?? e.data.reviewed_at ?? e.data.learned_at ?? e.data.created_at ?? created));
+        }
+      }
+      for (const f of FLAT) {
+        for (const r of await this.flatRows(f)) old({ kind: f.kind, key: String(r.sync_key), data: pick(r, f.fields) }, f.time ? Number(r.last_review ?? r[f.time]) : 0);
+      }
+      await batch.apply(this.db);
+      await this.db.execute(`INSERT OR REPLACE INTO meta (key, value) VALUES ('sync_backfilled', '1')`);
+    });
+  }
+
+  /**
+   * Stamp anything that differs from the records: a write that was cut off between the rows and the stamp. Returns the
+   * number of records written (0 in the ordinary case).
+   */
+  reconcile(): Promise<number> {
+    return this.locked(() => this.reconcileNow());
+  }
+
+  private async reconcileNow(): Promise<number> {
+    const batch = await Batch.start(this.db, this.now());
+    const uids = await this.db.select<{ uid: string }>(`SELECT uid FROM user_opening UNION SELECT uid FROM sync_record WHERE kind = 'opening' ORDER BY uid`);
+    for (const { uid } of uids) await this.diffOpening(batch, uid);
+    for (const f of FLAT) {
+      const records = new Map((await this.records(`WHERE kind = ?`, [f.kind])).map((r) => [r.key, r]));
+      const there = new Set<string>();
+      for (const row of await this.flatRows(f)) {
+        const key = String(row.sync_key);
+        there.add(key);
+        const data = pick(row, f.fields);
+        const previous = records.get(key);
+        if (!previous || previous.deleted || canonical(previous.data) !== canonical(data)) batch.put({ kind: f.kind, key, data }, previous);
+      }
+      for (const r of records.values()) if (!r.deleted && !there.has(r.key)) batch.remove(r);
+    }
+    await batch.apply(this.db);
+    return batch.changes;
+  }
+
+  /**
+   * A database restored from a backup carries the mark `writeBackup` put in it. It gets a new device id, so that two
+   * devices never stamp as one, and forgets what was sent to and received from others: the next sync is a full one.
+   * The mark is removed last, so an interrupted start does it again.
+   */
+  takeNewIdentityIfRestored(): Promise<void> {
+    return this.locked(async () => {
+      if (!(await this.db.select(`SELECT 1 FROM meta WHERE key = 'new_identity'`)).length) return;
+      await this.db.execute(`UPDATE meta SET value = lower(hex(randomblob(16))) WHERE key = 'device_id'`);
+      await this.db.execute(`DELETE FROM sync_peer`);
+      await this.db.execute(`DELETE FROM meta WHERE key = 'new_identity'`);
+    });
+  }
+
+  /** How far this device and another have got: its change number sent to the other, and the other's received. */
+  async peer(deviceId: string): Promise<{ sent: number; received: number }> {
+    const r = (await this.db.select<{ sent: number; received: number }>(`SELECT sent, received FROM sync_peer WHERE device_id = ?`, [deviceId]))[0];
+    return { sent: r?.sent ?? 0, received: r?.received ?? 0 };
+  }
+
+  async setPeer(deviceId: string, state: { sent: number; received: number }): Promise<void> {
+    await this.db.execute(`INSERT OR REPLACE INTO sync_peer (device_id, sent, received) VALUES (?, ?, ?)`, [deviceId, state.sent, state.received]);
+  }
+
+  async deviceId(): Promise<string> {
+    return (await this.db.select<{ value: string }>(`SELECT value FROM meta WHERE key = 'device_id'`))[0]!.value;
+  }
+
+  /** Everything changed here after `since` (the `upTo` of an earlier pack), changes received from others included. */
+  changesSince(since: number): Promise<SyncPack> {
+    return this.locked(async () => {
+      await this.reconcileNow();
+      const upTo = Number((await this.db.select<{ value: string }>(`SELECT value FROM meta WHERE key = 'sync_seq'`))[0]!.value);
+      const records = await this.records(`WHERE seq > ? ORDER BY seq`, [since]);
+      return { format: PACK_FORMAT, formatVersion: PACK_VERSION, deviceId: await this.deviceId(), appVersion: packageJson.version, since, upTo, records };
+    });
+  }
+
+  fullPack(): Promise<SyncPack> {
+    return this.changesSince(0);
+  }
+
+  /**
+   * Merge a pack from another device. All of it is written, or (on an error) nothing. Returns the number of records
+   * that changed here.
+   */
+  async merge(text: string): Promise<number> {
+    const pack = parsePack(text);
+    return this.locked(async () => {
+      await this.reconcileNow();
+      const local = new Map((await this.records('')).map((r) => [recordId(r.kind, r.key), r]));
+      const won = winners(local, pack.records);
+      if (won.length === 0) return 0;
+      const batch = await Batch.start(this.db, this.now());
+      for (const r of pack.records) batch.clock.see(r.stamp);
+      for (const r of won) {
+        local.set(recordId(r.kind, r.key), r);
+        batch.record(r);
+      }
+
+      const uids = new Set(won.map(openingOf).filter((u) => u !== ''));
+      const byOpening = new Map<string, SyncRecord[]>([...uids].map((u) => [u, []]));
+      for (const r of local.values()) byOpening.get(openingOf(r))?.push(r);
+      const ids = new Map((await this.db.select<{ id: number; uid: string }>(`SELECT id, uid FROM user_opening`)).map((r) => [r.uid, r.id]));
+      let nextId = Number(
+        (await this.db.select<{ n: number }>(`SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'user_opening'), 0), COALESCE((SELECT MAX(id) FROM user_opening), 0)) AS n`))[0]!.n,
+      );
+      for (const uid of [...uids].sort()) {
+        const rows = projectOpening(byOpening.get(uid)!);
+        const id = ids.get(uid);
+        if (id !== undefined) this.materialize(batch, uid, rows, id);
+        else if (rows) this.materialize(batch, uid, rows, ++nextId);
+      }
+
+      for (const f of FLAT) {
+        const mine = won.filter((r) => r.kind === f.kind);
+        if (mine.length === 0) continue;
+        // analyses and games keep their local number
+        const numbered = f.key === 'uid';
+        const numbers = new Map(
+          numbered ? (await this.db.select<{ id: number; uid: string }>(`SELECT id, uid FROM ${f.table}`)).map((r) => [r.uid, r.id]) : [],
+        );
+        for (const r of mine) {
+          batch.add(f.drop, r.key);
+          if (r.deleted) continue;
+          const values = f.fields.map((x) => r.data![x]);
+          if (f.kind === 'puzzle_log') batch.add(f.put, values);
+          else if (numbered) batch.add(f.put, [numbers.get(r.key) ?? null, r.key, ...values]);
+          else batch.add(f.put, [r.key, ...values]);
+        }
+      }
+      await batch.apply(this.db);
+      return won.length;
+    });
+  }
+}
 
 // ---------------------------------------------------------------- settings
 
@@ -92,7 +551,10 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export class SettingsRepo {
-  constructor(private db: SqlDriver) {}
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
   async load(): Promise<Settings> {
     const rows = await this.db.select<{ key: string; value: string }>(`SELECT key, value FROM settings`);
     const out: Record<string, unknown> = { ...DEFAULT_SETTINGS };
@@ -128,13 +590,17 @@ export class SettingsRepo {
     }
   }
   async setRaw(key: string, value: unknown): Promise<void> {
-    await this.db.execute(
-      `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [key, JSON.stringify(value)],
+    await this.change(key, () =>
+      this.db.execute(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [key, JSON.stringify(value)]),
     );
   }
   async deleteRaw(key: string): Promise<void> {
-    await this.db.execute(`DELETE FROM settings WHERE key = ?`, [key]);
+    await this.change(key, () => this.db.execute(`DELETE FROM settings WHERE key = ?`, [key]));
+  }
+  /** Only the settings about training are stamped; the rest belongs to this device. */
+  private async change(key: string, run: () => Promise<unknown>): Promise<void> {
+    if (SYNCED_SETTINGS.includes(key)) await this.sync.write({ flat: [['setting', key]] }, run);
+    else await run();
   }
 }
 
@@ -400,17 +866,22 @@ export interface UserOpeningInput {
   name: string;
   color: Color;
   catalogOpeningId?: string | null;
-  sourceKind: 'study' | 'chapter' | 'pgn' | 'built';
+  /** 'group': made only to hold sub-openings; it has no moves of its own. */
+  sourceKind: 'study' | 'chapter' | 'pgn' | 'built' | 'group';
   sourceStudyId?: string | null;
   sourceChapterId?: string | null;
   sourceUrl?: string | null;
   author?: string | null;
   /** JSON with the choices a built repertoire was made with. */
   buildOpts?: string | null;
+  /** The opening this one is a sub-opening of (same colour, and itself not a sub-opening). */
+  parentId?: number | null;
 }
 
-export interface UserOpeningRow extends Required<Omit<UserOpeningInput, 'catalogOpeningId' | 'sourceStudyId' | 'sourceChapterId' | 'sourceUrl' | 'author'>> {
+export interface UserOpeningRow extends Required<Omit<UserOpeningInput, 'catalogOpeningId' | 'sourceStudyId' | 'sourceChapterId' | 'sourceUrl' | 'author' | 'parentId'>> {
   id: number;
+  /** Null for an opening of its own, also when the stored parent is gone, of another colour or itself a sub-opening. */
+  parentId: number | null;
   catalogOpeningId: string | null;
   sourceStudyId: string | null;
   sourceChapterId: string | null;
@@ -430,14 +901,26 @@ export interface OpeningStats {
   newCards: number;
 }
 
-export class OpeningRepo {
-  constructor(private db: SqlDriver) {}
+/** Rows of user_opening with the local id of the parent, where there is a usable one (one level only). */
+const OPENING_ROWS = `SELECT o.*, (SELECT p.id FROM user_opening p WHERE p.uid = o.parent_uid AND p.color = o.color
+  AND NOT EXISTS (SELECT 1 FROM user_opening g WHERE g.uid = p.parent_uid)) AS parent_id FROM user_opening o`;
 
-  async create(input: UserOpeningInput, tree: OpeningTree, now: number): Promise<number> {
+export class OpeningRepo {
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
+
+  create(input: UserOpeningInput, tree: OpeningTree, now: number): Promise<number> {
+    return this.sync.write((id: number) => ({ openings: [id] }), () => this.insert(input, tree, now));
+  }
+
+  private async insert(input: UserOpeningInput, tree: OpeningTree, now: number): Promise<number> {
     const res = await this.db.execute(
-      `INSERT INTO user_opening (name, color, catalog_opening_id, source_kind, source_study_id, source_chapter_id, source_url, author, start_fen, created_at, build_opts)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO user_opening (uid, name, color, catalog_opening_id, source_kind, source_study_id, source_chapter_id, source_url, author, start_fen, created_at, build_opts, parent_uid)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT uid FROM user_opening WHERE id = ?))`,
       [
+        newUid(),
         input.name,
         input.color,
         input.catalogOpeningId ?? null,
@@ -449,15 +932,20 @@ export class OpeningRepo {
         tree.startFen,
         now,
         input.buildOpts ?? null,
+        input.parentId ?? null,
       ],
     );
     const id = res.lastInsertId!;
-    await this.saveTree(id, tree);
+    await this.writeTree(id, tree);
     return id;
   }
 
   /** Replace an opening's tree (used when the user re-imports an updated study). */
-  async saveTree(id: number, tree: OpeningTree): Promise<void> {
+  saveTree(id: number, tree: OpeningTree): Promise<void> {
+    return this.sync.write({ openings: [id] }, () => this.writeTree(id, tree));
+  }
+
+  private async writeTree(id: number, tree: OpeningTree): Promise<void> {
     // The choices the user has made are kept where the new tree has the same position; the rest is decided below
     const stored = await this.db.select<{ fen_before: string; uci: string; is_user_move: number; main: number; parked: number }>(
       `SELECT fen_before, uci, is_user_move, main, parked FROM move_node WHERE user_opening_id = ?`,
@@ -481,18 +969,18 @@ export class OpeningRepo {
   }
 
   async list(): Promise<UserOpeningRow[]> {
-    const rows = await this.db.select<Record<string, SqlValue>>(`SELECT * FROM user_opening ORDER BY created_at DESC, id DESC`);
+    const rows = await this.db.select<Record<string, SqlValue>>(`${OPENING_ROWS} ORDER BY o.created_at DESC, o.id DESC`);
     return rows.map(toOpeningRow);
   }
 
   async get(id: number): Promise<UserOpeningRow | undefined> {
-    const rows = await this.db.select<Record<string, SqlValue>>(`SELECT * FROM user_opening WHERE id = ?`, [id]);
+    const rows = await this.db.select<Record<string, SqlValue>>(`${OPENING_ROWS} WHERE o.id = ?`, [id]);
     return rows[0] ? toOpeningRow(rows[0]) : undefined;
   }
 
   async findBySource(kind: string, studyId: string | null, chapterId: string | null, color: Color): Promise<UserOpeningRow | undefined> {
     const rows = await this.db.select<Record<string, SqlValue>>(
-      `SELECT * FROM user_opening WHERE source_kind = ? AND source_study_id IS ? AND source_chapter_id IS ? AND color = ?`,
+      `${OPENING_ROWS} WHERE o.source_kind = ? AND o.source_study_id IS ? AND o.source_chapter_id IS ? AND o.color = ?`,
       [kind, studyId, chapterId, color],
     );
     return rows[0] ? toOpeningRow(rows[0]) : undefined;
@@ -525,7 +1013,48 @@ export class OpeningRepo {
     return normalizeChoices({ color, startFen: op.startFen, nodes }).tree;
   }
 
-  async remove(id: number): Promise<void> {
+  /**
+   * Remove an opening and its progress. Its sub-openings become openings of their own, or go with it (`subs`).
+   */
+  async remove(id: number, subs: 'keep' | 'delete' = 'keep'): Promise<void> {
+    const children = await this.childIds(id);
+    await this.sync.write({ openings: [id, ...children] }, async () => {
+      for (const c of children) {
+        if (subs === 'delete') await this.delete(c);
+        else await this.setParentUid(c, null);
+      }
+      await this.delete(id);
+    });
+  }
+
+  private async childIds(id: number): Promise<number[]> {
+    return (await this.list()).filter((r) => r.parentId === id).map((r) => r.id);
+  }
+
+  private async setParentUid(id: number, parentId: number | null): Promise<void> {
+    await this.db.execute(`UPDATE user_opening SET parent_uid = (SELECT uid FROM user_opening WHERE id = ?) WHERE id = ?`, [parentId, id]);
+  }
+
+  /**
+   * Move an opening under another one, or out again (null). Refused (false) unless both have the same colour, the parent
+   * is not a sub-opening itself and the moved one has no sub-openings: there is one level only.
+   */
+  async setParent(id: number, parentId: number | null): Promise<boolean> {
+    if (parentId !== null) {
+      const [row, parent] = [await this.get(id), await this.get(parentId)];
+      if (!row || !parent || id === parentId || row.color !== parent.color || parent.parentId !== null || (await this.childIds(id)).length > 0) return false;
+    }
+    await this.sync.write({ openings: [id] }, () => this.setParentUid(id, parentId));
+    return true;
+  }
+
+  /** An empty opening that only holds sub-openings. */
+  createGroup(name: string, color: Color, now: number): Promise<number> {
+    const root: MoveNodeData = { id: 0, parent: null, ply: 0, san: '', uci: '', fen: START_FEN, fenBefore: START_FEN, comment: '', shapes: [], isUserMove: false, children: [] };
+    return this.create({ name, color, sourceKind: 'group' }, { color, startFen: START_FEN, nodes: [root] }, now);
+  }
+
+  private async delete(id: number): Promise<void> {
     for (const t of ['move_node', 'review_card', 'review_log', 'learned_line', 'opening_stop', 'opening_coverage']) {
       await this.db.execute(`DELETE FROM ${t} WHERE user_opening_id = ?`, [id]);
     }
@@ -537,6 +1066,17 @@ export class OpeningRepo {
    * Progress for the opening starts over. Refused when the same source already exists in that colour.
    */
   async switchColor(id: number, color: Color): Promise<'ok' | 'duplicate' | 'missing'> {
+    const children = await this.childIds(id);
+    return this.sync.write({ openings: [id, ...children] }, async () => {
+      const before = await this.get(id);
+      const result = await this.recolor(id, color);
+      // parent and sub-openings always have one colour: the other side stands on its own
+      if (result === 'ok' && before && before.color !== color) for (const i of [id, ...children]) await this.setParentUid(i, null);
+      return result;
+    });
+  }
+
+  private async recolor(id: number, color: Color): Promise<'ok' | 'duplicate' | 'missing'> {
     const row = await this.get(id);
     if (!row) return 'missing';
     if (row.color === color) return 'ok';
@@ -547,6 +1087,13 @@ export class OpeningRepo {
     for (const t of ['review_card', 'review_log', 'learned_line']) {
       await this.db.execute(`DELETE FROM ${t} WHERE user_opening_id = ?`, [id]);
     }
+    // The new side's moves get one chosen move per position now, the one reading the tree gives (normalizeChoices: an
+    // earlier choice if there is one, else the first), so that the stored roles, which are what is synchronised, agree.
+    const tree = (await this.getTree(id, color))!;
+    await this.choose(
+      id,
+      tree.nodes.filter((n) => n.isUserMove && n.parent !== null).map((n) => ({ idx: n.id, main: n.main !== false })),
+    );
     const swapped = row.name.replace(/ · (White|Black)$/, color === 'white' ? ' · White' : ' · Black');
     await this.db.execute(`UPDATE user_opening SET color = ?, name = ? WHERE id = ?`, [color, swapped, id]);
     return 'ok';
@@ -556,7 +1103,11 @@ export class OpeningRepo {
    * Add nodes to the end of a tree (new branches). Ids must continue the tree's numbering, and parents must
    * already exist or come earlier in the list.
    */
-  async appendNodes(id: number, nodes: MoveNodeData[]): Promise<void> {
+  appendNodes(id: number, nodes: MoveNodeData[]): Promise<void> {
+    return this.sync.write({ openings: [id] }, () => this.append(id, nodes));
+  }
+
+  private async append(id: number, nodes: MoveNodeData[]): Promise<void> {
     await this.db.execute(`DELETE FROM opening_coverage WHERE user_opening_id = ?`, [id]); // the tree changed
     await insertRows(this.db, 'move_node', NODE_COLS, nodes.map((n) => nodeValues(id, n)));
     await this.markNewAlternatives(id, nodes.filter((n) => n.isUserMove && n.decided === undefined).map((n) => n.id));
@@ -568,7 +1119,7 @@ export class OpeningRepo {
    * set aside (unless they are that same move). Otherwise the first new move (in the tree) is chosen, the others are
    * set aside. Nothing is asked of the user.
    */
-  async markNewAlternatives(id: number, idxs: number[]): Promise<void> {
+  private async markNewAlternatives(id: number, idxs: number[]): Promise<void> {
     if (idxs.length === 0) return;
     const rows = await this.db.select<{ idx: number; fen_before: string; uci: string; main: number }>(
       `SELECT idx, fen_before, uci, main FROM move_node WHERE user_opening_id = ? AND is_user_move = 1`,
@@ -597,7 +1148,11 @@ export class OpeningRepo {
    * Save the chosen move of one or more positions. Set-aside moves stay in the tree; `trained` follows `main`.
    * Returns nothing: callers reload the tree.
    */
-  async setChosen(id: number, changes: { idx: number; main: boolean }[]): Promise<void> {
+  setChosen(id: number, changes: { idx: number; main: boolean }[]): Promise<void> {
+    return this.sync.write({ openings: [id] }, () => this.choose(id, changes));
+  }
+
+  private async choose(id: number, changes: { idx: number; main: boolean }[]): Promise<void> {
     for (const c of changes) {
       await this.db.execute(`UPDATE move_node SET main = ?, decided = 1 WHERE user_opening_id = ? AND idx = ?`, [c.main ? 1 : 0, id, c.idx]);
     }
@@ -608,7 +1163,11 @@ export class OpeningRepo {
    * Park a branch (its top move) or take it back. Nothing is deleted: the cards, the review log and the learned lines
    * of the branch stay, so taking it back gives back everything as it was.
    */
-  async setParked(id: number, idx: number, parked: boolean): Promise<void> {
+  setParked(id: number, idx: number, parked: boolean): Promise<void> {
+    return this.sync.write({ openings: [id] }, () => this.park(id, idx, parked));
+  }
+
+  private async park(id: number, idx: number, parked: boolean): Promise<void> {
     await this.db.execute(`UPDATE move_node SET parked = ? WHERE user_opening_id = ? AND idx = ?`, [parked ? 1 : 0, id, idx]);
     await this.db.execute(`DELETE FROM opening_coverage WHERE user_opening_id = ?`, [id]); // the tree changed
     await this.syncTrained(id);
@@ -633,7 +1192,7 @@ export class OpeningRepo {
    * `trained` of every move follows the tree: a user move is trained unless it is set aside or hangs below a move
    * that is (the same rule as trainableNodeIds in core).
    */
-  async syncTrained(id: number): Promise<void> {
+  private async syncTrained(id: number): Promise<void> {
     const rows = await this.db.select<{ idx: number; parent_idx: number | null; is_user_move: number; main: number; trained: number; parked: number }>(
       `SELECT idx, parent_idx, is_user_move, main, trained, parked FROM move_node WHERE user_opening_id = ?`,
       [id],
@@ -663,7 +1222,11 @@ export class OpeningRepo {
    * Replace a tree with a changed one whose node ids were renumbered. `idMap` says where each surviving old
    * node went (old id -> new id); cards, review history and learned lines follow, those of removed nodes go.
    */
-  async rewrite(id: number, tree: OpeningTree, idMap: Map<number, number>): Promise<void> {
+  rewrite(id: number, tree: OpeningTree, idMap: Map<number, number>): Promise<void> {
+    return this.sync.write({ openings: [id] }, () => this.renumber(id, tree, idMap));
+  }
+
+  private async renumber(id: number, tree: OpeningTree, idMap: Map<number, number>): Promise<void> {
     await this.db.execute(`DELETE FROM opening_coverage WHERE user_opening_id = ?`, [id]); // the tree changed
     const OFFSET = 1_000_000;
     const tables: [string, string][] = [
@@ -676,7 +1239,7 @@ export class OpeningRepo {
       for (const [from, to] of idMap) await this.db.execute(`UPDATE ${t} SET ${col} = ? WHERE user_opening_id = ? AND ${col} = ?`, [to, id, from + OFFSET]);
       await this.db.execute(`DELETE FROM ${t} WHERE user_opening_id = ? AND ${col} >= ?`, [id, OFFSET]);
     }
-    await this.saveTree(id, tree);
+    await this.writeTree(id, tree);
   }
 
   /**
@@ -724,7 +1287,11 @@ export class OpeningRepo {
   }
 
   /** `catalogOpeningId`: given when the new name is a catalog opening's, so the opening is placed there too. */
-  async rename(id: number, name: string, catalogOpeningId?: string | null): Promise<void> {
+  rename(id: number, name: string, catalogOpeningId?: string | null): Promise<void> {
+    return this.sync.write({ openings: [id] }, () => this.setName(id, name, catalogOpeningId));
+  }
+
+  private async setName(id: number, name: string, catalogOpeningId?: string | null): Promise<void> {
     await this.db.execute(`UPDATE user_opening SET name = ? WHERE id = ?`, [name, id]);
     if (catalogOpeningId !== undefined) await this.db.execute(`UPDATE user_opening SET catalog_opening_id = ? WHERE id = ?`, [catalogOpeningId, id]);
   }
@@ -733,7 +1300,11 @@ export class OpeningRepo {
    * Hand the cards, review history, learned lines and "stops here" marks of the moves in `idMap` (id in `from` -> id in
    * `to`) over to another opening. The root has none of them.
    */
-  async moveProgress(from: number, to: number, idMap: Map<number, number>): Promise<void> {
+  moveProgress(from: number, to: number, idMap: Map<number, number>): Promise<void> {
+    return this.sync.write({ openings: [from, to] }, () => this.handOver(from, to, idMap));
+  }
+
+  private async handOver(from: number, to: number, idMap: Map<number, number>): Promise<void> {
     const tables: [string, string][] = [
       ['review_card', 'node_idx'],
       ['review_log', 'node_idx'],
@@ -745,6 +1316,22 @@ export class OpeningRepo {
       }
     }
     await this.db.execute(`INSERT OR IGNORE INTO opening_stop (user_opening_id, pos_key) SELECT ?, pos_key FROM opening_stop WHERE user_opening_id = ?`, [to, from]);
+  }
+
+  /**
+   * Give the moves in `idMap` (id in `from` -> id in `to`) a copy of their cards: both openings then know how well the
+   * user knows them. Used for the moves a sub-opening shares with the opening it was taken from.
+   */
+  copyCards(from: number, to: number, idMap: Map<number, number>): Promise<void> {
+    return this.sync.write({ openings: [to] }, async () => {
+      for (const [was, is] of idMap) {
+        await this.db.execute(
+          `INSERT OR REPLACE INTO review_card (user_opening_id, node_idx, due, stability, difficulty, scheduled_days, learning_steps, reps, lapses, state, last_review, fails, created_at)
+           SELECT ?, ?, due, stability, difficulty, scheduled_days, learning_steps, reps, lapses, state, last_review, fails, created_at FROM review_card WHERE user_opening_id = ? AND node_idx = ?`,
+          [to, is, from, was],
+        );
+      }
+    });
   }
 
   async stats(now: number): Promise<Map<number, OpeningStats>> {
@@ -765,7 +1352,9 @@ export class OpeningRepo {
   }
 
   async markLineLearned(openingId: number, leafIdx: number, now: number): Promise<void> {
-    await this.db.execute(`INSERT OR IGNORE INTO learned_line (user_opening_id, leaf_idx, learned_at) VALUES (?, ?, ?)`, [openingId, leafIdx, now]);
+    await this.sync.write({ lines: [{ opening: openingId, leaf: leafIdx }] }, () =>
+      this.db.execute(`INSERT OR IGNORE INTO learned_line (user_opening_id, leaf_idx, learned_at) VALUES (?, ?, ?)`, [openingId, leafIdx, now]),
+    );
   }
 
   async learnedLines(openingId: number): Promise<Set<number>> {
@@ -788,14 +1377,22 @@ function toOpeningRow(r: Record<string, SqlValue>): UserOpeningRow {
     startFen: r.start_fen as string,
     createdAt: r.created_at as number,
     buildOpts: (r.build_opts as string | null) ?? null,
+    parentId: (r.parent_id as number | null) ?? null,
   };
 }
 
 export class CardRepo {
-  constructor(private db: SqlDriver) {}
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
 
   /** Create fresh cards for these user-move nodes (existing cards stay untouched). */
-  async ensureCards(openingId: number, nodeIdxs0: number[], now: number): Promise<number> {
+  ensureCards(openingId: number, nodeIdxs: number[], now: number): Promise<number> {
+    return this.sync.write({ cards: [{ opening: openingId, nodes: nodeIdxs }] }, () => this.createCards(openingId, nodeIdxs, now));
+  }
+
+  private async createCards(openingId: number, nodeIdxs0: number[], now: number): Promise<number> {
     // only moves the user trains get cards; accepted-only moves are answered without a card
     const untrained = new Set((await this.db.select<{ idx: number }>(`SELECT idx FROM move_node WHERE user_opening_id = ? AND trained = 0`, [openingId])).map((r) => r.idx));
     const nodeIdxs = nodeIdxs0.filter((i) => !untrained.has(i));
@@ -836,6 +1433,10 @@ export class CardRepo {
   }
 
   async saveReview(rec: ReviewRecord): Promise<void> {
+    await this.sync.write((log: number) => ({ cards: [{ opening: rec.openingId, nodes: [rec.nodeId] }], log: [log] }), () => this.storeReview(rec));
+  }
+
+  private async storeReview(rec: ReviewRecord): Promise<number> {
     const a = rec.after;
     await this.db.execute(
       `UPDATE review_card SET due = ?, stability = ?, difficulty = ?, scheduled_days = ?, learning_steps = ?, reps = ?, lapses = ?, state = ?, last_review = ?, fails = ?
@@ -843,11 +1444,12 @@ export class CardRepo {
       [a.due, a.stability, a.difficulty, a.scheduledDays, a.learningSteps, a.reps, a.lapses, a.state, a.lastReview, rec.fails, rec.openingId, rec.nodeId],
     );
     const l = rec.log;
-    await this.db.execute(
+    const res = await this.db.execute(
       `INSERT INTO review_log (user_opening_id, node_idx, rating, state_before, due, stability, difficulty, scheduled_days, reviewed_at, duration_ms, wrong_attempts, hint_used, was_new)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [rec.openingId, rec.nodeId, l.rating, l.stateBefore, l.due, l.stability, l.difficulty, l.scheduledDays, l.reviewedAt, rec.durationMs, rec.wrongAttempts, rec.hintUsed ? 1 : 0, rec.wasNew ? 1 : 0],
     );
+    return res.lastInsertId!;
   }
 
   async newStartedToday(now: number): Promise<number> {
@@ -868,14 +1470,18 @@ export class CardRepo {
   /** Reset a card so it is practised again soon (used after the user re-learns a problem move). */
   /** Make these cards come up in Drill now (created if they do not exist): the user went wrong in a game. */
   async makeDueNow(openingId: number, nodeIdxs: number[], now: number): Promise<void> {
-    await this.ensureCards(openingId, nodeIdxs, now);
-    for (const idx of nodeIdxs) {
-      await this.db.execute(`UPDATE review_card SET due = MIN(due, ?) WHERE user_opening_id = ? AND node_idx = ?`, [now, openingId, idx]);
-    }
+    await this.sync.write({ cards: [{ opening: openingId, nodes: nodeIdxs }] }, async () => {
+      await this.createCards(openingId, nodeIdxs, now);
+      for (const idx of nodeIdxs) {
+        await this.db.execute(`UPDATE review_card SET due = MIN(due, ?) WHERE user_opening_id = ? AND node_idx = ?`, [now, openingId, idx]);
+      }
+    });
   }
 
   async resetFails(openingId: number, nodeIdx: number): Promise<void> {
-    await this.db.execute(`UPDATE review_card SET fails = 0 WHERE user_opening_id = ? AND node_idx = ?`, [openingId, nodeIdx]);
+    await this.sync.write({ cards: [{ opening: openingId, nodes: [nodeIdx] }] }, () =>
+      this.db.execute(`UPDATE review_card SET fails = 0 WHERE user_opening_id = ? AND node_idx = ?`, [openingId, nodeIdx]),
+    );
   }
 }
 
@@ -904,7 +1510,10 @@ export interface PuzzleCardRow {
 }
 
 export class PuzzleRepo {
-  constructor(private db: SqlDriver) {}
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
 
   /** Puzzles that must not be offered as new: solved cleanly, or already a repetition card. */
   async knownIds(): Promise<Set<string>> {
@@ -914,6 +1523,14 @@ export class PuzzleRepo {
 
   /** A puzzle shown for the first time. Solved without a mistake: gone for good. Otherwise it becomes a card due tomorrow. */
   async recordNew(puzzle: Puzzle, color: Color, solvedClean: boolean, now: number, retention: number): Promise<void> {
+    const flat: [Kind, string][] = [
+      ['puzzle_log', `${puzzle.id}|${now}|new|${solvedClean ? 1 : 0}`],
+      [solvedClean ? 'puzzle_solved' : 'puzzle_card', puzzle.id],
+    ];
+    await this.sync.write({ flat }, () => this.storeNew(puzzle, color, solvedClean, now, retention));
+  }
+
+  private async storeNew(puzzle: Puzzle, color: Color, solvedClean: boolean, now: number, retention: number): Promise<void> {
     await this.db.execute(`INSERT INTO puzzle_log (puzzle_id, correct, kind, at) VALUES (?, ?, 'new', ?)`, [puzzle.id, solvedClean ? 1 : 0, now]);
     if (solvedClean) {
       await this.db.execute(`INSERT OR IGNORE INTO puzzle_solved (puzzle_id, solved_at) VALUES (?, ?)`, [puzzle.id, now]);
@@ -929,6 +1546,14 @@ export class PuzzleRepo {
 
   /** A failed puzzle coming back: solved cleanly it moves on; missed again it returns soon. */
   async recordReview(puzzleId: string, solvedClean: boolean, now: number, retention: number): Promise<void> {
+    const flat: [Kind, string][] = [
+      ['puzzle_log', `${puzzleId}|${now}|review|${solvedClean ? 1 : 0}`],
+      ['puzzle_card', puzzleId],
+    ];
+    await this.sync.write({ flat }, () => this.storeReview(puzzleId, solvedClean, now, retention));
+  }
+
+  private async storeReview(puzzleId: string, solvedClean: boolean, now: number, retention: number): Promise<void> {
     const row = (await this.db.select<Record<string, number | null>>(`SELECT * FROM puzzle_card WHERE puzzle_id = ?`, [puzzleId]))[0];
     if (!row) return;
     const { card } = reviewCard(rowToState(row), solvedClean ? 'good' : 'again', now, retention);
@@ -1022,19 +1647,55 @@ export class ModelGamesRepo implements ModelGamesStore {
   }
 }
 
+/** The evaluations and findings of "My mistakes". Local to the device. */
+export class MistakeRepo {
+  constructor(private db: SqlDriver) {}
+
+  async evaluations(): Promise<Map<string, Evaluation>> {
+    const rows = await this.db.select<{ key: string; cp: number | null; mate: number | null; best: string }>(`SELECT * FROM position_eval`);
+    return new Map(rows.map((r) => [r.key, { score: r.mate === null ? { cp: r.cp ?? 0 } : { mate: r.mate }, best: r.best || undefined }]));
+  }
+
+  async putEvaluation(key: string, e: Evaluation): Promise<void> {
+    await this.db.execute(`INSERT OR REPLACE INTO position_eval (key, cp, mate, best) VALUES (?, ?, ?, ?)`, [key, e.score.cp ?? null, e.score.mate ?? null, e.best ?? '']);
+  }
+
+  /** What is kept for an opening (0: the last analysis). Undefined when there is nothing, or it cannot be read. */
+  async report<T>(openingId: number): Promise<T | undefined> {
+    const r = (await this.db.select<{ data: string }>(`SELECT data FROM mistake_report WHERE opening_id = ?`, [openingId]))[0];
+    if (!r) return undefined;
+    try {
+      return JSON.parse(r.data) as T;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async putReport(openingId: number, data: unknown, now: number): Promise<void> {
+    await this.db.execute(`INSERT OR REPLACE INTO mistake_report (opening_id, data, updated_at) VALUES (?, ?, ?)`, [openingId, JSON.stringify(data), now]);
+  }
+}
+
 /** Positions where the user's line stops on purpose, and the stored share of games an opening covers. */
 export class ExtendRepo {
-  constructor(private db: SqlDriver) {}
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
   async stops(openingId: number): Promise<Set<string>> {
     const rows = await this.db.select<{ pos_key: string }>(`SELECT pos_key FROM opening_stop WHERE user_opening_id = ?`, [openingId]);
     return new Set(rows.map((r) => r.pos_key));
   }
   async addStop(openingId: number, posKey: string): Promise<void> {
-    await this.db.execute(`INSERT OR IGNORE INTO opening_stop (user_opening_id, pos_key) VALUES (?, ?)`, [openingId, posKey]);
+    await this.sync.write({ stops: [{ opening: openingId, posKey }] }, () =>
+      this.db.execute(`INSERT OR IGNORE INTO opening_stop (user_opening_id, pos_key) VALUES (?, ?)`, [openingId, posKey]),
+    );
     await this.clearCoverage(openingId);
   }
   async removeStop(openingId: number, posKey: string): Promise<void> {
-    await this.db.execute(`DELETE FROM opening_stop WHERE user_opening_id = ? AND pos_key = ?`, [openingId, posKey]);
+    await this.sync.write({ stops: [{ opening: openingId, posKey }] }, () =>
+      this.db.execute(`DELETE FROM opening_stop WHERE user_opening_id = ? AND pos_key = ?`, [openingId, posKey]),
+    );
     await this.clearCoverage(openingId);
   }
   async setCoverage(openingId: number, coverage: number, now: number): Promise<void> {
@@ -1063,7 +1724,10 @@ export interface SavedAnalysis {
 }
 
 export class AnalysisRepo {
-  constructor(private db: SqlDriver) {}
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
   async list(): Promise<SavedAnalysis[]> {
     const rows = await this.db.select<Record<string, SqlValue>>(`SELECT * FROM saved_analysis ORDER BY updated_at DESC, id DESC`);
     return rows.map((r) => ({ id: r.id as number, name: r.name as string, pgn: r.pgn as string, updatedAt: r.updated_at as number }));
@@ -1073,15 +1737,24 @@ export class AnalysisRepo {
   }
   /** Save under a name; with an id the analysis is updated, otherwise a new one is made. Returns the id. */
   async save(name: string, pgn: string, now: number, id?: number): Promise<number> {
-    if (id !== undefined && (await this.get(id))) {
-      await this.db.execute(`UPDATE saved_analysis SET name = ?, pgn = ?, updated_at = ? WHERE id = ?`, [name, pgn, now, id]);
-      return id;
-    }
-    const res = await this.db.execute(`INSERT INTO saved_analysis (name, pgn, updated_at) VALUES (?, ?, ?)`, [name, pgn, now]);
-    return res.lastInsertId!;
+    const old = id === undefined ? undefined : await this.uid(id);
+    const uid = old ?? newUid();
+    return this.sync.write({ flat: [['analysis', uid]] }, async () => {
+      if (old !== undefined) {
+        await this.db.execute(`UPDATE saved_analysis SET name = ?, pgn = ?, updated_at = ? WHERE id = ?`, [name, pgn, now, id!]);
+        return id!;
+      }
+      const res = await this.db.execute(`INSERT INTO saved_analysis (uid, name, pgn, updated_at) VALUES (?, ?, ?, ?)`, [uid, name, pgn, now]);
+      return res.lastInsertId!;
+    });
   }
   async remove(id: number): Promise<void> {
-    await this.db.execute(`DELETE FROM saved_analysis WHERE id = ?`, [id]);
+    const uid = await this.uid(id);
+    if (uid === undefined) return;
+    await this.sync.write({ flat: [['analysis', uid]] }, () => this.db.execute(`DELETE FROM saved_analysis WHERE id = ?`, [id]));
+  }
+  private async uid(id: number): Promise<string | undefined> {
+    return (await this.db.select<{ uid: string }>(`SELECT uid FROM saved_analysis WHERE id = ?`, [id]))[0]?.uid;
   }
 }
 
@@ -1115,7 +1788,10 @@ export interface PlayedGameRow extends Required<PlayedGameInput> {
 const STANDARD_START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 export class GameRepo {
-  constructor(private db: SqlDriver) {}
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
   /** A finished (or new) game, as one row. */
   async add(g: PlayedGameInput): Promise<number> {
     return this.save(g, g.playedAt);
@@ -1140,19 +1816,26 @@ export class GameRepo {
       g.deviationPly ?? null,
       now,
     ];
-    if (g.id !== undefined && (await this.get(g.id))) {
-      await this.db.execute(
-        `UPDATE played_game SET level = ?, color = ?, result = ?, reason = ?, opening = ?, eco = ?, hints = ?, pgn = ?, status = ?, game_type = ?, start_fen = ?, ucis = ?, plies = ?, deviation_ply = ?, updated_at = ? WHERE id = ?`,
-        [...values, g.id],
+    const old = g.id === undefined ? undefined : await this.uid(g.id);
+    const uid = old ?? newUid();
+    return this.sync.write({ flat: [['game', uid]] }, async () => {
+      if (old !== undefined) {
+        await this.db.execute(
+          `UPDATE played_game SET level = ?, color = ?, result = ?, reason = ?, opening = ?, eco = ?, hints = ?, pgn = ?, status = ?, game_type = ?, start_fen = ?, ucis = ?, plies = ?, deviation_ply = ?, updated_at = ? WHERE id = ?`,
+          [...values, g.id!],
+        );
+        return g.id!;
+      }
+      const res = await this.db.execute(
+        `INSERT INTO played_game (uid, played_at, level, color, result, reason, opening, eco, hints, pgn, status, game_type, start_fen, ucis, plies, deviation_ply, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [uid, g.playedAt, ...values],
       );
-      return g.id;
-    }
-    const res = await this.db.execute(
-      `INSERT INTO played_game (played_at, level, color, result, reason, opening, eco, hints, pgn, status, game_type, start_fen, ucis, plies, deviation_ply, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [g.playedAt, ...values],
-    );
-    return res.lastInsertId!;
+      return res.lastInsertId!;
+    });
+  }
+  private async uid(id: number): Promise<string | undefined> {
+    return (await this.db.select<{ uid: string }>(`SELECT uid FROM played_game WHERE id = ?`, [id]))[0]?.uid;
   }
   async list(): Promise<PlayedGameRow[]> {
     const rows = await this.db.select<Record<string, SqlValue>>(`SELECT * FROM played_game ORDER BY played_at DESC, id DESC`);
@@ -1163,7 +1846,9 @@ export class GameRepo {
     return rows[0] ? toRow(rows[0]) : undefined;
   }
   async remove(id: number): Promise<void> {
-    await this.db.execute(`DELETE FROM played_game WHERE id = ?`, [id]);
+    const uid = await this.uid(id);
+    if (uid === undefined) return;
+    await this.sync.write({ flat: [['game', uid]] }, () => this.db.execute(`DELETE FROM played_game WHERE id = ?`, [id]));
   }
 }
 
@@ -1203,7 +1888,10 @@ export interface StarredMaster {
 }
 
 export class StarredMasterRepo {
-  constructor(private db: SqlDriver) {}
+  constructor(
+    private db: SqlDriver,
+    private sync = new SyncStore(db),
+  ) {}
   async list(): Promise<StarredMaster[]> {
     const rows = await this.db.select<Record<string, SqlValue>>(`SELECT * FROM starred_master_game ORDER BY saved_at DESC, id`);
     return rows.map(toStarred);
@@ -1213,14 +1901,16 @@ export class StarredMasterRepo {
     return rows[0] ? toStarred(rows[0]) : undefined;
   }
   async star(g: Omit<StarredMaster, 'savedAt'>, now: number): Promise<void> {
-    await this.db.execute(
-      `INSERT INTO starred_master_game (id, pgn, white, black, white_rating, black_rating, year, result, saved_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET pgn = excluded.pgn`,
-      [g.id, g.pgn, g.white, g.black, g.whiteRating ?? null, g.blackRating ?? null, g.year ?? null, g.result, now],
+    await this.sync.write({ flat: [['starred', g.id]] }, () =>
+      this.db.execute(
+        `INSERT INTO starred_master_game (id, pgn, white, black, white_rating, black_rating, year, result, saved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET pgn = excluded.pgn`,
+        [g.id, g.pgn, g.white, g.black, g.whiteRating ?? null, g.blackRating ?? null, g.year ?? null, g.result, now],
+      ),
     );
   }
   async unstar(id: string): Promise<void> {
-    await this.db.execute(`DELETE FROM starred_master_game WHERE id = ?`, [id]);
+    await this.sync.write({ flat: [['starred', id]] }, () => this.db.execute(`DELETE FROM starred_master_game WHERE id = ?`, [id]));
   }
 }
 
@@ -1282,6 +1972,12 @@ const POSITION_ROWS_PER_INSERT = 5000;
 
 export class LibraryRepo {
   constructor(private db: SqlDriver) {}
+
+  /** Every game of one collection, newest first. */
+  async gamesOf(importId: number): Promise<{ id: number; white: string; black: string; year?: number; result: string; pgn: string }[]> {
+    const rows = await this.db.select<Record<string, SqlValue>>(`SELECT id, white, black, year, result, pgn FROM pgn_game WHERE import_id = ? ORDER BY id DESC`, [importId]);
+    return rows.map((r) => ({ id: Number(r.id), white: String(r.white), black: String(r.black), year: r.year === null ? undefined : Number(r.year), result: String(r.result), pgn: String(r.pgn) }));
+  }
 
   async startImport(name: string, now: number): Promise<number> {
     const r = await this.db.execute(`INSERT INTO pgn_import (name, status, games, started_at) VALUES (?, 'running', 0, ?)`, [name, now]);
@@ -1469,20 +2165,28 @@ export class Repos {
   readonly games: GameRepo;
   readonly starredMasters: StarredMasterRepo;
   readonly library: LibraryRepo;
+  readonly mistakes: MistakeRepo;
   readonly modelGames: ModelGamesRepo;
-  constructor(readonly db: SqlDriver) {
-    this.settings = new SettingsRepo(db);
+  readonly sync: SyncStore;
+  /** `now` is the clock the change stamps are made from. */
+  constructor(
+    readonly db: SqlDriver,
+    now: () => number = Date.now,
+  ) {
+    const sync = (this.sync = new SyncStore(db, now));
+    this.settings = new SettingsRepo(db, sync);
     this.studies = new StudyRepo(db);
     this.authors = new AuthorRepo(db);
-    this.openings = new OpeningRepo(db);
-    this.cards = new CardRepo(db);
-    this.puzzles = new PuzzleRepo(db);
+    this.openings = new OpeningRepo(db, sync);
+    this.cards = new CardRepo(db, sync);
+    this.puzzles = new PuzzleRepo(db, sync);
     this.explorerCache = new ExplorerCacheRepo(db);
-    this.extend = new ExtendRepo(db);
-    this.analyses = new AnalysisRepo(db);
-    this.games = new GameRepo(db);
-    this.starredMasters = new StarredMasterRepo(db);
+    this.extend = new ExtendRepo(db, sync);
+    this.analyses = new AnalysisRepo(db, sync);
+    this.games = new GameRepo(db, sync);
+    this.starredMasters = new StarredMasterRepo(db, sync);
     this.library = new LibraryRepo(db);
+    this.mistakes = new MistakeRepo(db);
     this.modelGames = new ModelGamesRepo(db);
   }
 }

@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACCENTS, BOARD_COLORS, resolveTheme } from '../../src/core/appearance';
+import { BRUSHES } from '../../src/core/boardMarks';
+import type { BrushName } from '../../src/core/boardMarks';
 
 /** The colours are read from the style sheet itself, so what is checked here is what is shown. */
 const css = readFileSync(join(__dirname, '../../src/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -80,6 +82,93 @@ describe.each(['light', 'dark'] as const)('board coordinates, %s theme', (theme)
     for (const [name, square] of [['coord-on-light', light], ['coord-on-dark', darkSquare]] as const)
       expect(contrast(rgb(v[name]!), rgb(square!)), name).toBeGreaterThanOrEqual(3);
   });
+});
+
+/** The two squares of a board, from the rule that paints it: the light colour, and the dark one laid over it. */
+function squares(board: string): [Rgb, Rgb] {
+  const painted = css.match(new RegExp(`\\[data-board='${board}'\\] \\.board cg-board[^{]*\\{ background-color: (#\\w+); background-image: conic-gradient\\((#\\w+)`));
+  expect(painted, 'the rule that paints the board').not.toBeNull();
+  return [rgb(painted![1]!), rgb(painted![2]!)];
+}
+
+function marksOf(theme: 'light' | 'dark', board: string) {
+  return {
+    ...block(':root'),
+    ...block(`:root[data-board='${board}']`),
+    ...(theme === 'dark' ? block(`:root[data-theme='dark'][data-board='${board}']`) : {}),
+  };
+}
+
+/** A translucent `rgba()` colour laid over an opaque one. */
+function over(rgba: string, ground: Rgb): Rgb {
+  const [r, g, b, a] = rgba.match(/[\d.]+/g)!.map(Number) as [number, number, number, number];
+  return mix([r, g, b], ground, a);
+}
+
+/** How different two colours look (CIELAB distance): a mark on a square is a change of hue as much as of lightness. */
+function deltaE(a: Rgb, b: Rgb) {
+  const lab = (c: Rgb) => {
+    const [r, g, bl] = c.map((x) => {
+      const s = x / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    }) as Rgb;
+    const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const x = f((0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.95047);
+    const y = f(0.2126 * r + 0.7152 * g + 0.0722 * bl);
+    const z = f((0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.08883);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  };
+  const [p, q] = [lab(a), lab(b)];
+  return Math.hypot(p[0]! - q[0]!, p[1]! - q[1]!, p[2]! - q[2]!);
+}
+
+describe.each(['light', 'dark'] as const)('arrows and square marks, %s theme', (theme) => {
+  /**
+   * An arrow is its colour inside a rim. It stands out from a square when the rim or the colour does, and it is seen as a
+   * coloured arrow when the colour stands out from the rim: both are asked for, 4.5:1 for the main arrow and 3:1 for the rest.
+   */
+  it.each(BOARD_COLORS)('every arrow stands out on both squares of the %s board', (board) => {
+    const v = marksOf(theme, board);
+    const opacity = Number(v['mark-opacity']);
+    const failures: string[] = [];
+    for (const name of Object.keys(BRUSHES) as BrushName[]) {
+      const need = name === 'main' ? 4.5 : 3;
+      for (const [kind, square] of squares(board).map((q, i) => [i ? 'dark' : 'light', q] as const)) {
+        const rim = mix(rgb(v['mark-rim']!), square, opacity);
+        const fill = mix(rgb(v[`mark-${name}`]!), square, opacity);
+        const edge = Math.max(contrast(rim, square), contrast(fill, square));
+        if (edge < need) failures.push(`${name} on ${kind} square: ${edge.toFixed(2)}`);
+        if (contrast(fill, rim) < need) failures.push(`${name} against its rim on ${kind} square: ${contrast(fill, rim).toFixed(2)}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it.each(BOARD_COLORS)('arrows of different meaning differ in lightness on the %s board', (board) => {
+    const v = marksOf(theme, board);
+    const light = (name: BrushName) => luminance(rgb(v[`mark-${name}`]!)) + 0.05;
+    const apart: [BrushName, BrushName][] = [['main', 'played'], ['main', 'second'], ['main', 'third'], ['second', 'third'], ['yellow', 'green'], ['yellow', 'red'], ['green', 'red']];
+    for (const [a, b] of apart) expect(Math.max(light(a), light(b)) / Math.min(light(a), light(b)), `${a} and ${b}`).toBeGreaterThanOrEqual(1.25);
+  });
+
+  it.each(BOARD_COLORS)('the last move and the chosen square show on the %s board', (board) => {
+    const v = marksOf(theme, board);
+    for (const square of squares(board)) {
+      const last = over(v['sq-last']!, square);
+      const chosen = over(v['sq-selected']!, square);
+      expect(deltaE(last, square), 'last move').toBeGreaterThanOrEqual(25);
+      expect(deltaE(chosen, square), 'chosen square').toBeGreaterThanOrEqual(25);
+      expect(deltaE(last, chosen), 'last move and chosen square').toBeGreaterThanOrEqual(20);
+    }
+  });
+});
+
+it('the style sheet draws every brush', () => {
+  for (const [name, brush] of Object.entries(BRUSHES)) {
+    expect(css).toContain(`.board .cg-shapes [stroke='${brush.color}'] { stroke: var(--mark-${name}); }`);
+    expect(css).toContain(`.board .cg-shapes path[fill='${brush.color}'] { fill: var(--mark-${name}); }`);
+  }
+  expect(new Set(Object.values(BRUSHES).map((b) => b.color)).size).toBe(Object.keys(BRUSHES).length);
 });
 
 it('only "system" follows the system', () => {

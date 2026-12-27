@@ -95,7 +95,7 @@ test('Home, Repertoire and Settings use the width: cards and sections side by si
     await shot(page, `89-wide-repertoire-${size.width}`);
     await page.getByTestId('nav-settings').click();
     await expect(page.getByTestId('authors')).toBeVisible();
-    const edges = () => page.locator('.settings > section').evaluateAll((all) => new Set(all.map((s) => Math.round(s.getBoundingClientRect().left))).size);
+    const edges = () => page.locator('.settings-col > section').evaluateAll((all) => new Set(all.map((s) => Math.round(s.getBoundingClientRect().left))).size);
     await expect.poll(edges).toBe(size.width === 1920 ? 3 : 2);
     await noSideways(page);
     await shot(page, `89-wide-settings-${size.width}`);

@@ -105,7 +105,7 @@ export function BoardBar({ color, label, onChangeSide, flip }: { color?: Color; 
 }
 
 /** "Which side do you want to play?": two big choices with a little board each, and the app's suggestion with the reason. Nothing is preselected. */
-export function SideChoice({ value, suggested, why, fen, compact, onChange }: { value: Color | null; suggested?: Color; why: SideWhy; fen: string; compact?: boolean; onChange: (c: Color) => void }) {
+export function SideChoice({ value, suggested, why, fen, onChange }: { value: Color | null; suggested?: Color; why: SideWhy; fen: string; onChange: (c: Color) => void }) {
   const { t } = useApp();
   const lc = (c: Color) => t(c === 'white' ? 'whiteLc' : 'blackLc');
   const reason =
@@ -118,12 +118,13 @@ export function SideChoice({ value, suggested, why, fen, compact, onChange }: { 
     <div className="side-question" data-testid="side-question" data-chosen={value ?? ''}>
       <div className="side-choice" role="radiogroup" aria-label={t('sideQuestion')}>
         {(['white', 'black'] as const).map((c) => (
-          <button key={c} className={`side-option ${value === c ? 'on' : ''} ${compact ? 'compact' : ''}`} role="radio" aria-checked={value === c} onClick={() => onChange(c)} data-testid={`side-${c}`}>
-            {suggested === c && <span className="side-tag" data-testid="side-suggested">{t('sideSuggestedTag')}</span>}
+          <button key={c} className={`side-option ${value === c ? 'on' : ''}`} role="radio" aria-checked={value === c} onClick={() => onChange(c)} data-testid={`side-${c}`}>
             <Board fen={fen} orientation={c} mini animate={false} />
             <strong>
               <span className={`dot ${c}`} aria-hidden /> {t(c)}
             </strong>
+            {/* below the board, never over it */}
+            {suggested === c && <span className="side-tag" data-testid="side-suggested">{t('sideSuggestedTag')}</span>}
           </button>
         ))}
       </div>

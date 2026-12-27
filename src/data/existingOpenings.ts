@@ -7,6 +7,8 @@ import { pathKey, pathOf } from '../core/catalog';
 import { findKin, treePositionKeys } from '../core/sameOpening';
 import type { ExistingOpening, Kinship, OpeningFacts } from '../core/sameOpening';
 import { mergeTree } from '../core/mergeLine';
+import type { MergeConflict } from '../core/mergeConflicts';
+import { chooseMoveIn } from './builtRepertoire';
 import { positionKey, trainableNodeIds } from '../core/repertoireChoice';
 import type { Color, OpeningTree } from '../core/types';
 import type { Repos, UserOpeningRow } from './repositories';
@@ -60,20 +62,31 @@ export interface MergeResult {
   added: number;
   /** User moves that were added but are set aside (the position already has the user's own move). */
   aside: number;
+  /** Positions where the user chose the new move over their own, which is set aside. */
+  switched: { ply: number; from: string; to: string }[];
 }
 
 /**
  * Add the moves of `incoming` to the user's opening `id`. What is already there keeps its cards and progress; the new
- * moves that are trained get cards. Returns undefined when the opening cannot take the tree (it does not have its start).
+ * moves that are trained get cards. In the positions of `switchTo` the new move becomes the user's move and the old one
+ * is set aside (kept, with its cards). Returns undefined when the opening cannot take the tree (it does not have its
+ * start).
  */
-export async function mergeIntoOpening(repos: Repos, id: number, incoming: OpeningTree, now: number): Promise<MergeResult | undefined> {
+export async function mergeIntoOpening(repos: Repos, id: number, incoming: OpeningTree, now: number, switchTo: readonly MergeConflict[] = []): Promise<MergeResult | undefined> {
   const row = await repos.openings.get(id);
   const base = row ? await repos.openings.getTree(id, row.color) : undefined;
   if (!row || !base) return undefined;
   const merged = mergeTree(base, incoming);
   if (!merged) return undefined;
-  if (merged.added.length === 0) return { added: 0, aside: 0 };
-  await repos.openings.appendNodes(id, merged.added);
+  if (merged.added.length) await repos.openings.appendNodes(id, merged.added);
+  const switched: MergeResult['switched'] = [];
+  for (const c of switchTo) {
+    const tree = await repos.openings.getTree(id, row.color);
+    if (!tree) return undefined;
+    await chooseMoveIn(repos, id, tree, c.key, c.theirs.uci, now);
+    switched.push({ ply: c.ply, from: c.mine.san, to: c.theirs.san });
+  }
+  if (merged.added.length === 0) return { added: 0, aside: 0, switched };
   const after = await repos.openings.getTree(id, row.color);
   if (!after) return undefined;
   const newIds = new Set(merged.added.map((n) => n.id));
@@ -81,5 +94,5 @@ export async function mergeIntoOpening(repos: Repos, id: number, incoming: Openi
   const trained = trainableNodeIds(after);
   const learned = userNew.filter((n) => trained.has(n.id)).map((n) => n.id);
   await repos.cards.ensureCards(id, learned, now);
-  return { added: learned.length, aside: userNew.length - learned.length };
+  return { added: learned.length, aside: userNew.length - learned.length, switched };
 }

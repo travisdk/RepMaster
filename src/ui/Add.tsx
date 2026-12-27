@@ -9,12 +9,13 @@ import { buildLines } from '../core/tree';
 import type { OpeningTree } from '../core/types';
 import type { UserOpeningRow } from '../data/repositories';
 import { canImport, chapterEndFen, chapterLineCount, commitImport, planImport, prepareCandidates } from '../data/importer';
-import type { ClashChoice, ImportCandidate, ImportResult, PlannedOpening } from '../data/importer';
+import type { ClashChoice, Resolution, ImportCandidate, ImportResult, PlannedOpening, SideForAll } from '../data/importer';
 import { useApp } from './app';
 import { useClosePage } from './keepAlive';
 import { Page } from './components';
 import { ImportNotice } from './ImportNotice';
 import { SideChoice } from './color';
+import { ImportChapters, useImportLabel } from './ImportChapters';
 import { ExtensionBox, loadSuggestion, useSuggestion } from './extendUi';
 import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
 import type { ClashItem } from './sameOpeningUi';
@@ -49,11 +50,15 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState<Loaded | undefined>();
   const [name, setName] = useState('');
+  // the side chosen for all chapters at once (a study with several chapters)
+  const [allSide, setAllSide] = useState<SideForAll | null>(null);
+  const previewRef = useRef<HTMLElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const [followAsk, setFollowAsk] = useState<{ author: string; next: number } | undefined>();
   const [receipt, setReceipt] = useState<{ next: number; row: UserOpeningRow; tree: OpeningTree; nodeId: number } | undefined>();
   const [notice, setNotice] = useState<{ next: number; count: number } | undefined>();
   /** Openings the user already has that the import is the same as: the user chooses before anything is saved. */
-  const [clash, setClash] = useState<{ planned: PlannedOpening[]; choices: Record<number, ClashChoice | undefined> } | undefined>();
+  const [clash, setClash] = useState<{ planned: PlannedOpening[]; choices: Record<number, ClashChoice | undefined>; resolutions: Record<number, Resolution | undefined> } | undefined>();
   /** Lines that were added to an opening the user has: the receipt is shown before the next step. */
   const [merged, setMerged] = useState<{ result: ImportResult; next: number } | undefined>();
   const seq = useRef(0);
@@ -101,6 +106,7 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
           author: first.annotator,
         });
         setName('');
+        setAllSide(null);
         setStatus('idle');
       } catch (e) {
         if (my !== seq.current) return;
@@ -112,6 +118,15 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
+
+  const several = (loaded?.candidates.length ?? 0) > 1;
+  const importLabel = useImportLabel(loaded?.candidates ?? []);
+
+  // where a study's choice of side and import button would be below the window (a phone), the study is scrolled to
+  const shown = several ? loaded?.candidates[0]?.chapter : undefined;
+  useEffect(() => {
+    if (shown && (barRef.current?.getBoundingClientRect().bottom ?? 0) > window.innerHeight) previewRef.current?.scrollIntoView({ block: 'start' });
+  }, [shown]);
 
   /** Runs a file handler so that nothing fails silently: the user sees that the file is being read, and what went wrong. */
   async function guarded(work: () => Promise<void>) {
@@ -160,19 +175,19 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
       name: name || undefined,
     });
     if (planned.some((p) => p.twin)) {
-      setClash({ planned, choices: {} });
+      setClash({ planned, choices: {}, resolutions: {} });
       return;
     }
     await save(planned, []);
   }
 
   /** Saves the plan (with the user's choices where an opening was already there), then the receipt and the next step. */
-  async function save(planned: PlannedOpening[], choices: (ClashChoice | undefined)[]) {
-    const result = await commitImport(repos, planned, choices, Date.now());
+  async function save(planned: PlannedOpening[], choices: (ClashChoice | undefined)[], resolutions: (Resolution | undefined)[] = []) {
+    const result = await commitImport(repos, planned, choices, Date.now(), { catalog, resolutions });
     bump();
     const next = result.ids[0];
     if (next === undefined) return;
-    if (result.merged.length > 0) {
+    if (result.merged.length + result.subs.length > 0) {
       setMerged({ result, next });
       return;
     }
@@ -219,19 +234,22 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
   }
 
   if (clash) {
-    const items: ClashItem[] = clash.planned.flatMap((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship }] : []));
+    const items: ClashItem[] = clash.planned.flatMap((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship, conflicts: p.twin.conflicts, subName: p.twin.subName, parentName: p.twin.parentName }] : []));
     return (
       <Page title={t('dupTitle')}>
         <DuplicateChoice
           items={items}
           choices={clash.choices}
+          resolutions={clash.resolutions}
           onChoose={(index, choice) => setClash((c) => c && { ...c, choices: { ...c.choices, [index]: choice } })}
+          onResolve={(index, resolution) => setClash((c) => c && { ...c, resolutions: { ...c.resolutions, [index]: resolution } })}
           onConfirm={() => {
             const c = clash;
             setClash(undefined);
             void save(
               c.planned,
               c.planned.map((_, i) => c.choices[i]),
+              c.planned.map((_, i) => c.resolutions[i]),
             );
           }}
           onCancel={() => setClash(undefined)}
@@ -245,6 +263,7 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
       <Page title={t('mergeReceiptTitle')}>
         <MergeReceipt
           results={merged.result.merged.map((m) => ({ name: m.name, result: m.result }))}
+          subs={merged.result.subs}
           onContinue={() => {
             const m = merged;
             setMerged(undefined);
@@ -410,40 +429,36 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
       </div>
 
       {loaded && (
-        <section className="panel" data-testid="add-preview" aria-labelledby="chapters-h">
+        <section className="panel add-preview" data-testid="add-preview" aria-labelledby="chapters-h" ref={previewRef}>
           <h2 id="chapters-h">{loaded.studyTitle ?? t('chaptersFound')}</h2>
           {loaded.author && <p className="muted">{t('by', { author: loaded.author })}</p>}
-          <div className="preview-bar" role="group" aria-label={t('previewBar')} data-testid="add-bar">
+          <div className="preview-bar" role="group" aria-label={t('previewBar')} data-testid="add-bar" ref={barRef}>
             <button className="btn primary huge" onClick={() => void add()} data-testid="add-confirm" {...tipOff(!canImport(loaded.candidates), t('tipPickChapter'))}>
-              {t('addToMine')}
+              {several ? importLabel : t('addToMine')}
             </button>
             {chosen.length > 0 && !canImport(loaded.candidates) && (
               <p className="muted small" role="status" data-testid="side-needed">
                 {t('sideChooseFirst')}
               </p>
             )}
+            {several && chosen.length === 0 && (
+              <p className="muted small" role="status" data-testid="chapters-needed">
+                {t('tipPickChapter')}
+              </p>
+            )}
           </div>
-          {loaded.candidates.filter((c) => c.include).length <= 1 && <h3 className="side-heading">{t('sideQuestion')}</h3>}
-          <ul className="import-list">
-            {loaded.candidates.map((c, i) => (
-              <li key={i} className={`import-row ${c.include ? '' : 'off'}`}>
-                <label className="check">
-                  <input type="checkbox" checked={c.include} onChange={(e) => update(i, { include: e.target.checked })} />
-                  <span>
-                    <span className="chapter-title">{c.chapter.meta.name}</span>
-                    {c.matched && <span className="muted small"> · {c.matched.name}</span>}
-                    {c.chapter.supported && <ChapterLines candidate={c} />}
-                  </span>
-                </label>
-                {c.include && (
-                  <>
-                    {loaded.candidates.length > 1 && <h3 className="side-heading">{t('sideQuestion')}</h3>}
-                    <SideChoice value={c.color} suggested={c.suggested} why={c.why} fen={chapterEndFen(c)} compact={loaded.candidates.length > 1} onChange={(color) => update(i, { color })} />
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
+          {several ? (
+            <ImportChapters
+              candidates={loaded.candidates}
+              all={allSide}
+              onChange={(candidates, all) => {
+                setLoaded({ ...loaded, candidates });
+                setAllSide(all);
+              }}
+            />
+          ) : (
+            <SingleChapter candidate={loaded.candidates[0]!} onChange={(patch) => update(0, patch)} />
+          )}
           {chosen.length > 0 && (
             <label className="field">
               <span>{t('nameOptional')}</span>
@@ -453,6 +468,29 @@ export function AddPage({ prefill, kind: kindFromRoute }: { prefill?: string; ki
         </section>
       )}
     </Page>
+  );
+}
+
+/** A study with one chapter, or a single line: the side question with its two little boards. */
+function SingleChapter({ candidate: c, onChange }: { candidate: ImportCandidate; onChange: (patch: Partial<ImportCandidate>) => void }) {
+  const { t } = useApp();
+  return (
+    <>
+      <h3 className="side-heading">{t('sideQuestion')}</h3>
+      <ul className="import-list">
+        <li className={`import-row ${c.include ? '' : 'off'}`}>
+          <label className="check">
+            <input type="checkbox" checked={c.include} onChange={(e) => onChange({ include: e.target.checked })} />
+            <span>
+              <span className="chapter-title">{c.chapter.meta.name}</span>
+              {c.matched && <span className="muted small"> · {c.matched.name}</span>}
+              {c.chapter.supported && <ChapterLines candidate={c} />}
+            </span>
+          </label>
+          {c.include && <SideChoice value={c.color} suggested={c.suggested} why={c.why} fen={chapterEndFen(c)} onChange={(color) => onChange({ color })} />}
+        </li>
+      </ul>
+    </>
   );
 }
 

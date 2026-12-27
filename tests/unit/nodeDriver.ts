@@ -2,8 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SqlDriver, SqlValue } from '../../src/data/driver';
 import { migrate } from '../../src/data/schema';
 
-export async function memoryDb(): Promise<SqlDriver> {
-  const db = new DatabaseSync(':memory:');
+export async function memoryDb(path = ':memory:'): Promise<SqlDriver> {
+  const db = new DatabaseSync(path);
   const driver: SqlDriver = {
     async execute(sql, params: SqlValue[] = []) {
       const r = db.prepare(sql).run(...params);

@@ -8,6 +8,7 @@ import { meetsOpening } from '../core/colors';
 import { arrowVisible, attempt, autoStep, back, isLearned, learnTiming, nextRound, pending, show, startLine } from '../core/learnFlow';
 import type { FlowMove } from '../core/learnFlow';
 import { matchByMoves } from '../core/matching';
+import { childrenOf, shortName } from '../core/family';
 import { buildLines, fensAlong } from '../core/tree';
 import { moveMark } from '../core/treeView';
 import type { DrillCard } from '../core/drill';
@@ -44,12 +45,16 @@ interface LearnData {
   tree: OpeningTree;
   learned: Set<number>;
   cards: Map<number, DrillCard>;
+  /** Learning "All" of a parent: the opening that comes after this one. */
+  next?: UserOpeningRow;
+  /** Its name as a tag there. */
+  tag: string;
 }
 
 /** The height of the move list in Learn on a wide window: about three rows, and a scroll when there are more. */
 const WIDE_LIST_PX = 112;
 
-export function LearnPage({ id, focusNode }: { id: number; focusNode?: number }) {
+export function LearnPage({ id, focusNode, family }: { id: number; focusNode?: number; family?: number }) {
   const { repos, go, bump } = useApp();
   const { data } = useAsync<LearnData | undefined>(async () => {
     const row = await repos.openings.get(id);
@@ -58,7 +63,15 @@ export function LearnPage({ id, focusNode }: { id: number; focusNode?: number })
     const learned = await repos.openings.learnedLines(id);
     if (!tree) return undefined;
     const [opening] = await repos.cards.loadAll([row], new Map([[id, tree]]));
-    return { row, tree, learned, cards: opening?.cards ?? new Map() };
+    let next: LearnData['next'];
+    if (family !== undefined) {
+      const rows = await repos.openings.list();
+      const stats = await repos.openings.stats(Date.now());
+      const members = [rows.find((r) => r.id === family), ...childrenOf(rows, family)].filter((r) => r !== undefined);
+      next = members.slice(members.findIndex((m) => m.id === id) + 1).find((m) => (stats.get(m.id)?.totalMoves ?? 0) > 0);
+    }
+    const head = family === undefined ? undefined : await repos.openings.get(family);
+    return { row, tree, learned, cards: opening?.cards ?? new Map(), next, tag: head && head.id !== id ? shortName(row.name, head.name) : row.name };
   }, [id]); // not reloaded on data changes: that would reset the position mid-lesson
   if (!data) return <main className="page" />;
   return (
@@ -66,6 +79,7 @@ export function LearnPage({ id, focusNode }: { id: number; focusNode?: number })
       key={id}
       id={id}
       data={data}
+      family={family}
       focusNode={focusNode}
       onDone={() => {
         bump();
@@ -81,7 +95,7 @@ function timing() {
   return learnTiming(t);
 }
 
-function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnData; focusNode?: number; onDone: () => void }) {
+function LearnBody({ id, data, family, focusNode, onDone }: { id: number; data: LearnData; family?: number; focusNode?: number; onDone: () => void }) {
   const { repos, t, bump, settings, go, catalog, engine } = useApp();
   const { row, tree } = data;
   const colRef = useRef<HTMLDivElement>(null);
@@ -282,7 +296,10 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   };
   const nextLine = () => {
     if (lineIdx < lines.length - 1) openLine(lineIdx + 1);
-    else onDone();
+    else if (data.next) {
+      bump();
+      go({ name: 'learn', id: data.next.id, family });
+    } else onDone();
   };
   const done = flow.status === 'done';
   // a finished line hands the focus to "Next line", so Enter works with a screen reader too
@@ -358,7 +375,18 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
   return (
     <Page
       title={row.name}
-      subtitle={t('lineOf', { a: lineNo, b: lines.length })}
+      subtitle={
+        family === undefined ? (
+          t('lineOf', { a: lineNo, b: lines.length })
+        ) : (
+          <>
+            <span className="pill sub-tag" data-testid="sub-tag">
+              {data.tag}
+            </span>{' '}
+            {t('lineOf', { a: lineNo, b: lines.length })}
+          </>
+        )
+      }
       actions={
         <button className="btn ghost" onClick={onDone}>
           {t('close')} <kbd>Esc</kbd>
@@ -481,7 +509,7 @@ function LearnBody({ id, data, focusNode, onDone }: { id: number; data: LearnDat
               {/* keyed apart: the button that says "Next line" never turns into "Show move" under the same focus */}
               {done ? (
                 <button key="next" ref={nextRef} className="btn primary huge grow" onClick={nextLine} data-testid="learn-next">
-                  {isLast ? t('finish') : t('nextLine')} <kbd>→</kbd> / <kbd>Enter</kbd>
+                  {!isLast ? t('nextLine') : data.next ? t('nextSub') : t('finish')} <kbd>→</kbd> / <kbd>Enter</kbd>
                 </button>
               ) : (
                 <button key="show" className="btn huge grow" onClick={showMove} data-testid="learn-show" {...tipOff(!waiting, t('tipShowTurn'), t('tipLearnShow'))}>

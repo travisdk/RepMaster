@@ -22,6 +22,7 @@ pnpm test         # unit tests (vitest, tests/unit)
 pnpm test:slow    # the slow unit tests (*.slow.test.ts)
 pnpm e2e          # Playwright flows (tests/e2e), all network mocked
 cargo test --lib  # in src-tauri: Rust unit tests
+# (the unit and e2e tests of sync build src-tauri/pake themselves, so they need cargo too)
 pnpm tauri build  # release build
 ```
 
@@ -94,6 +95,32 @@ symbols.
   before every chapter has a side. "You play White/Black" is shown next to the board in Learn, Drill,
   Tactics and on the opening page (click it to switch side), and the first time an opening is learned from
   the side that meets it, a note says so. *F* (or the button) flips the board for a moment; nothing is saved.
+
+## Synchronisation between your own devices
+
+Your phone (or a second computer) can sync with your desktop while both are on the same Wi-Fi: no account, no cloud.
+
+1. On the computer: *Settings → Sync with your other devices*, turn it on and choose *Add a device*. It shows an address
+   and a 6-digit code.
+2. On the other device: *Settings → Sync with the computer*, enter the address and the code and choose *Pair*.
+3. From then on: *Sync now*, there or on Home. The computer must be on, with RepMaster open.
+
+If the computer has a firewall, it must let TCP port **47615** in from the local network (with ufw:
+`sudo ufw allow from 192.168.0.0/16 to any port 47615 proto tcp`). The web demo and the browser version have no sync.
+How pairing and encryption work is in [docs/sync.md](docs/sync.md).
+
+It carries what you have made or learned (openings and their trees, review progress and history, tactics, saved
+analyses, games against the computer, starred master games and the training settings). Sign-ins, fetched games, PGN
+collections and settings of the device, such as theme and sound, stay where they are. These are the rules:
+
+- **The newest change wins.** If you changed the same thing on two devices, the later change is kept. Moves added on
+  either device are all kept, and if you chose different moves in one position, the newest choice wins and the other move is
+  set aside, not deleted. A card takes the state of its latest review.
+- **A deletion is carried over.** A branch you delete on one device is deleted on the other too, also if you have trained
+  it there in the meantime. (A move you *add* to the branch after it was deleted brings the path to it back.)
+- **A restored backup makes a new identity.** After restoring a backup, the device counts as a new one, and the first
+  synchronisation compares everything.
+- **A backup holds no key and no sign-in.** After restoring one, pair the devices again and sign in to Lichess again.
 
 ## Analysis and playing against the computer
 
@@ -272,8 +299,8 @@ workflow on GitHub, from a given commit (it works the same for the other package
 For updates, add `https://github.com/travisdk/RepMaster` to [Obtainium](https://github.com/ImranR98/Obtainium), which watches
 the GitHub releases (turn on "include prereleases" while the versions are betas).
 
-The app asks for **one permission: internet**. There is **no synchronisation with the desktop app** yet: use *Settings → Backup*
-to save everything as one file and restore it on the other device.
+The app asks for **one permission: internet**. It can
+[synchronise with the desktop app](#synchronisation-between-your-own-devices) over your own Wi-Fi.
 
 ### Offline and online
 
@@ -293,7 +320,7 @@ about 30 seconds of the network coming back.
 
 - Signing in with Lichess opens the browser, which returns to the app through `dk.henrikjuhl.repmaster://oauth`. A personal
   token can be pasted in Settings instead.
-- There is no system keychain to use, so the sign-in is kept in the app's own data, which is left out of Android's cloud backup.
+- There is no system keychain to use, so the sign-in is kept in a file in the app's own folder, which is left out of Android's cloud backup.
 - Files are saved and opened through Android's own dialogs. Restoring replaces what is there without first saving a copy, so
   make a backup first if you want to be able to go back.
 - A long press on a move in the tree opens its menu. The back button or gesture closes an open menu, then goes back a page.
@@ -326,7 +353,8 @@ pnpm tauri android dev                                          # on a connected
 The project in `src-tauri/gen/android` was made with `pnpm tauri android init` and is committed, with these changes by hand:
 `MainActivity.kt` (safe areas, back, colour of the system bars), `AndroidManifest.xml` (only the internet permission, no cloud
 backup), `app/build.gradle.kts` (signing, and `versionCode` from the version: 1.0.0-beta.6 is 1000006, 1.0.0 is 1000099) and
-the icons (`pnpm tauri icon assets/logo/android-icon.json -o <folder>`, then copy `<folder>/android/*` to `app/src/main/res/`).
+the icons (`pnpm tauri icon assets/logo/android-icon.json -o <folder>`, then copy `<folder>/android/*` to `app/src/main/res/`). The target SDK is 36 and `ACCESS_LOCAL_NETWORK` is removed from the manifest, so
+that sync needs no permission of its own (see [docs/sync.md](docs/sync.md#android)).
 
 The self-test of the bundled engine: `adb shell am start -a android.intent.action.VIEW -d dk.henrikjuhl.repmaster://selftest`;
 the result is in `adb logcat` of a debug build.

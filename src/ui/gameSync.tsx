@@ -5,13 +5,18 @@ import type { LichessApi } from '../core/lichess';
 import { LICHESS_SYNC_KEY, SyncCollectionRemoved, syncLichessGames } from '../core/lichessGames';
 import type { LichessSyncState } from '../core/lichessGames';
 import type { Repos, Settings } from '../data/repositories';
+import { resumably } from '../core/resume';
+import type { AppLife } from '../core/resume';
 import { useApp } from './app';
+import { keepScreenOn } from './keepScreenOn';
 import { useAsync } from './hooks';
 
 export type SyncProblem = 'rateLimit' | 'failed';
 
 export interface GameSync {
   running: boolean;
+  /** Cut off by the app being away; goes on when it is back. */
+  paused?: boolean;
   /** New games fetched in the run that is under way. */
   added: number;
   problem?: SyncProblem;
@@ -22,6 +27,7 @@ export interface GameSync {
 }
 
 interface Deps {
+  life: AppLife;
   repos: Repos;
   api: LichessApi;
   catalog: Catalog;
@@ -36,7 +42,7 @@ interface Deps {
 
 /** Runs the sync in the background: shortly after the start (or after it is turned on), and when asked for. */
 export function useGameSync(d: Deps): GameSync {
-  const [status, setStatus] = useState<{ running: boolean; added: number; problem?: SyncProblem }>({ running: false, added: 0 });
+  const [status, setStatus] = useState<{ running: boolean; added: number; paused?: boolean; problem?: SyncProblem }>({ running: false, added: 0 });
   const deps = useRef(d);
   deps.current = d;
   const signal = useRef({ aborted: false });
@@ -47,31 +53,47 @@ export function useGameSync(d: Deps): GameSync {
     signal.current.aborted = true;
   }, []);
 
-  const start = useCallback(() => {
+  /** `asked`: the user started it, so the screen stays on. */
+  const start = useCallback((asked: boolean) => {
     stop();
     const mine = { aborted: false };
     signal.current = mine;
     queue.current = queue.current.then(async () => {
-      const { repos, api, catalog, username, rateWaitMs } = deps.current;
+      const { life, repos, api, catalog, username, rateWaitMs } = deps.current;
       if (mine.aborted || !username) return;
       setStatus({ running: true, added: 0 });
       let added = 0;
       let problem: SyncProblem | undefined;
+      let release = asked ? keepScreenOn() : undefined;
+      // new games of the runs that were cut off, so the count goes on from there
+      let earlier = 0;
       try {
-        await syncLichessGames({
-          api,
-          store: repos.library,
-          catalog,
-          username,
-          state: (await repos.settings.getRaw(LICHESS_SYNC_KEY)) as LichessSyncState | undefined,
-          saveState: (s) => repos.settings.setRaw(LICHESS_SYNC_KEY, s),
-          signal: mine,
-          rateWaitMs,
-          onProgress: (n) => {
-            added = n;
-            setStatus({ running: true, added: n });
+        await resumably(
+          life,
+          mine,
+          async () => {
+            earlier = added;
+            await syncLichessGames({
+              api,
+              store: repos.library,
+              catalog,
+              username,
+              state: (await repos.settings.getRaw(LICHESS_SYNC_KEY)) as LichessSyncState | undefined,
+              saveState: (s) => repos.settings.setRaw(LICHESS_SYNC_KEY, s),
+              signal: mine,
+              rateWaitMs,
+              onProgress: (n) => {
+                added = earlier + n;
+                setStatus({ running: true, added });
+              },
+            });
           },
-        });
+          (paused) => {
+            release?.();
+            release = asked && !paused ? keepScreenOn() : undefined;
+            setStatus({ running: true, added, paused });
+          },
+        );
       } catch (e) {
         if (e instanceof SyncCollectionRemoved) {
           await repos.settings.deleteRaw(LICHESS_SYNC_KEY);
@@ -82,12 +104,15 @@ export function useGameSync(d: Deps): GameSync {
           console.warn('Sync of Lichess games failed', e);
         }
       }
+      release?.();
       setStatus({ running: false, added, problem });
       deps.current.bump();
     });
   }, [stop]);
 
+  const onAtStart = useRef(d.enabled);
   useEffect(() => {
+    if (!d.enabled) onAtStart.current = false;
     if (!d.enabled || !d.username) return;
     const timer = setTimeout(async () => {
       const { repos, username, setEnabled } = deps.current;
@@ -98,7 +123,8 @@ export function useGameSync(d: Deps): GameSync {
         setEnabled('off');
         return;
       }
-      start();
+      // turned on just now (not found on at the start): the user asked for it
+      start(!onAtStart.current);
     }, d.startDelayMs);
     return () => {
       clearTimeout(timer);
@@ -118,7 +144,8 @@ export function useGameSync(d: Deps): GameSync {
     bump();
   }, [stop]);
 
-  return { ...status, syncNow: start, stop, removeGames };
+  const syncNow = useCallback(() => start(true), [start]);
+  return { ...status, syncNow, stop, removeGames };
 }
 
 /** Asked once, the first time someone is signed in with Lichess. */
@@ -145,7 +172,7 @@ export function GameSyncPrompt() {
 
 /** The part of Settings for the sync. */
 export function GameSyncSettings() {
-  const { t, repos, settings, setSetting, authState, gameSync, version } = useApp();
+  const { away, t, repos, settings, setSetting, authState, gameSync, version } = useApp();
   const [askRemove, setAskRemove] = useState(false);
   const state = useAsync(async () => (await repos.settings.getRaw(LICHESS_SYNC_KEY)) as LichessSyncState | undefined, [version, gameSync.running]);
   const on = settings.lichessSync === 'on';
@@ -163,7 +190,7 @@ export function GameSyncSettings() {
         <div className="row-actions">
           {gameSync.running ? (
             <>
-              <span role="status">{t('syncRunning', { n: gameSync.added })}</span>
+              <span role="status">{gameSync.paused || away ? t('workPaused') : t('syncRunning', { n: gameSync.added })}</span>
               <button className="btn ghost small" onClick={gameSync.stop} data-testid="sync-stop">
                 {t('cancel')}
               </button>

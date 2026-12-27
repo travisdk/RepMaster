@@ -225,7 +225,7 @@ export function useCoverageJob(rows: UserOpeningRow[] | undefined, coverages: Ma
     const c = coverages?.get(id);
     return !c || Date.now() - c.computedAt > COVERAGE_STALE_DAYS * 86_400_000;
   };
-  const todo = rows && coverages ? rows.filter((r) => stale(r.id)).map((r) => r.id) : [];
+  const todo = rows && coverages ? rows.filter((r) => r.sourceKind !== 'group' && stale(r.id)).map((r) => r.id) : [];
   const todoKey = todo.join(',');
   useEffect(() => {
     if (!signedIn || !rows || todo.length === 0) return;

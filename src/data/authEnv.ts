@@ -1,21 +1,15 @@
 import { LichessAuth } from '../core/auth';
-import type { CallbackResult, Loopback, SecretStore } from '../core/auth';
+import type { CallbackResult, Loopback } from '../core/auth';
 import type { HttpClient } from '../core/lichess';
 import { isTauri } from './drivers';
 import { openExternal } from './http';
-import { FallbackSecretStore } from './secrets';
+import { appSecrets } from './secrets';
 import type { Repos } from './repositories';
 import { deepLinkLoopback } from './androidLogin';
 import { isAndroidApp } from './platform';
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 const invoke: Invoke = async (cmd, args) => (await import('@tauri-apps/api/core')).invoke(cmd, args);
-
-const tauriKeychain: Pick<SecretStore, 'get' | 'set' | 'delete'> = {
-  get: (key) => invoke<string | null>('secret_get', { key }),
-  set: (key, value) => invoke<void>('secret_set', { key, value }),
-  delete: (key) => invoke<void>('secret_delete', { key }),
-};
 
 const tauriLoopback: Loopback = {
   prepare: () => invoke<number>('oauth_prepare'),
@@ -60,8 +54,7 @@ export function createAuth(repos: Repos, http: HttpClient, lang: () => string, t
   return new LichessAuth({
     http,
     meta,
-    // Tauri has no secure store for Android: the login is kept in the app's own data, which other apps cannot read
-    secrets: new FallbackSecretStore(isTauri() && !android ? tauriKeychain : undefined, meta),
+    secrets: appSecrets(repos),
     loopback: android ? deepLinkLoopback() : isTauri() ? tauriLoopback : fake?.loopback,
     openUrl: fake ? fake.open : openExternal,
     lang,

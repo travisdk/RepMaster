@@ -215,18 +215,18 @@ test('the side mark opens "switch side" with its warning; it is shown in Danish 
   await expect(page.getByTestId('color-badge')).toBeVisible();
 });
 
-test('a study with several chapters asks for the side of every chapter', async ({ page }) => {
+test('a study with several chapters asks for the side once, for all of them', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('nav-add').click();
   await page.getByTestId('add-input').fill('https://lichess.org/study/AAAAAAAA');
   await expect(page.getByTestId('add-preview')).toBeVisible({ timeout: 15_000 });
-  const questions = page.getByTestId('side-question');
-  expect(await questions.count()).toBeGreaterThan(1);
+  await expect(page.getByTestId('side-question')).toHaveCount(0);
+  await expect(page.getByTestId('all-sides')).toHaveAttribute('data-choice', ''); // nothing is chosen for the user
   await expect(page.getByTestId('add-confirm')).toBeDisabled();
-  for (let i = 0; i < (await questions.count()) - 1; i++) await questions.nth(i).getByTestId('side-black').click();
-  await expect(page.getByTestId('add-confirm')).toBeDisabled(); // one chapter is still unanswered
-  await questions.last().getByTestId('side-white').click();
+  await page.getByTestId('all-black').click();
   await expect(page.getByTestId('add-confirm')).toBeEnabled();
+  await page.getByTestId('row-side').last().click();
+  await expect(page.getByTestId('all-sides')).toHaveAttribute('data-choice', 'mixed');
   await page.screenshot({ path: 'docs/screenshots/32-side-question-chapters.png', fullPage: true });
 });
 

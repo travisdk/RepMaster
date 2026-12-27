@@ -266,7 +266,7 @@ describe('migration 14 on a database from version 13', () => {
       [0, 0],
       [1, 1],
     ]);
-    expect((await driver.select<{ value: string }>(`SELECT value FROM meta WHERE key='schema_version'`))[0]!.value).toBe('14');
+    expect((await driver.select<{ value: string }>(`SELECT value FROM meta WHERE key='schema_version'`))[0]!.value).toBe('17');
     const tree = (await new Repos(driver).openings.getTree(1, 'black'))!;
     expect(tree.nodes.find((n) => n.san === 'Nf6')).toMatchObject({ main: false, trained: false, parked: false });
   });

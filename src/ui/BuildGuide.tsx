@@ -16,9 +16,12 @@ import type { BuildChoices } from '../data/builtRepertoire';
 import { factsOf, findTwin, mergeIntoOpening, namesIn } from '../data/existingOpenings';
 import type { MergeResult, StoredOpening } from '../data/existingOpenings';
 import type { Kinship } from '../core/sameOpening';
-import type { ClashChoice } from '../data/importer';
+import { twinOf } from '../data/importer';
+import type { ClashChoice, Resolution, Twin } from '../data/importer';
+import { saveAsSub } from '../data/subOpenings';
+import type { NewSub } from '../data/subOpenings';
+import { divideIncoming } from '../core/mergeConflicts';
 import { treePositionKeys, uniqueOpeningName } from '../core/sameOpening';
-import { mergeTree } from '../core/mergeLine';
 import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
 import { loadWikiIndex } from '../data/wikibooks';
 import type { Key } from '../i18n';
@@ -56,6 +59,8 @@ interface Clash {
   /** The name a separate opening would get. */
   name: string;
   choice?: ClashChoice;
+  resolution?: Resolution;
+  about: Twin;
 }
 
 /** What a build starts from: an opening of the catalog, or the first moves the user played themselves. */
@@ -101,7 +106,7 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
   /** Counts the runs: the results of a run that was dropped for another opening are not shown. */
   const runNo = useRef(0);
   const [clash, setClash] = useState<Clash | undefined>();
-  const [merged, setMerged] = useState<{ result: MergeResult; name: string; next: number } | undefined>();
+  const [merged, setMerged] = useState<{ result?: MergeResult; name: string; sub?: NewSub; next: number } | undefined>();
   /** Another opening was asked for while this build is under way: the user is asked which to continue. */
   const [ask, setAsk] = useState<{ path?: string[]; ucis?: string[]; color: Color } | undefined>();
   const own = useMemo(() => ownLine(ownUcis), [ownUcis]);
@@ -254,39 +259,61 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
     const found = await findTwin(repos, catalog, factsOf(catalog, tree.color, start.catalogId, incoming.startFen, treePositionKeys(incoming.nodes)));
     if (found) {
       const twin = found.opening;
-      setClash({ twin, kinship: found.kinship, canMerge: mergeTree(twin.tree, incoming) !== undefined, incoming, name: title });
+      const about = await twinOf(repos, catalog, found, incoming, title);
+      setClash({ twin, kinship: found.kinship, canMerge: about.canMerge, about, incoming, name: title });
       setPhase('duplicate');
       return;
     }
     await saveSeparate(title);
   }
 
-  /** Saves the build as an opening of its own; its name is unique among the openings of that colour. */
-  async function saveSeparate(title: string) {
-    if (!tree || !start) return;
-    const choices: BuildChoices = {
+  /** The choices the repertoire was built with. */
+  function buildChoices(): BuildChoices {
+    if (!start) throw new Error('nothing is being built');
+    return {
       path: start.path,
       coverage: COVERAGES.find((c) => c.id === coverage)!.share,
       ratings: level.ratings,
       speeds,
       base: base?.kind === 'chapter' ? { kind: 'chapter', id: base.chapter.id, name: base.chapter.name } : base?.kind === 'opening' ? { kind: 'opening', id: String(base.row.id), name: base.row.name } : undefined,
     };
+  }
+
+  /** Saves the build as an opening of its own; its name is unique among the openings of that colour. */
+  async function saveSeparate(title: string) {
+    if (!tree || !start) return;
     const unique = uniqueOpeningName(title, await namesIn(repos, tree.color));
-    const id = await saveBuilt(repos, tree, { name: unique, catalogOpeningId: start.catalogId, choices }, Date.now());
+    const id = await saveBuilt(repos, tree, { name: unique, catalogOpeningId: start.catalogId, choices: buildChoices() }, Date.now());
     bump();
     closePage();
     go({ name: 'learn', id });
   }
 
-  /** The new lines go into the opening the user already has. */
+  /** The new lines go into the opening the user already has, into a sub-opening of it, or both. */
   async function mergeNow(c: Clash) {
-    const result = await mergeIntoOpening(repos, c.twin.row.id, c.incoming, Date.now());
-    if (!result) {
+    const under = c.choice === 'sub';
+    const { sub, rest } = under ? { sub: c.incoming, rest: undefined } : divideIncoming(c.incoming, c.about.conflicts, c.resolution?.conflicts ?? {});
+    const switched = c.about.conflicts.filter((x) => c.resolution?.conflicts[x.key] === 'switch');
+    const result = rest ? await mergeIntoOpening(repos, c.twin.row.id, rest, Date.now(), switched) : undefined;
+    if (rest && !result) {
       setPhase('preview');
       return;
     }
+    const made = sub
+      ? await saveAsSub(
+          repos,
+          catalog,
+          {
+            beside: c.twin.row,
+            under,
+            tree: sub,
+            opening: { name: under ? c.name : c.resolution?.subName.trim() || c.about.subName, sourceKind: 'built', catalogOpeningId: start?.catalogId ?? null, buildOpts: JSON.stringify(buildChoices()) },
+          },
+          Date.now(),
+        )
+      : undefined;
     bump();
-    setMerged({ result, name: c.twin.row.name, next: c.twin.row.id });
+    setMerged({ result, name: c.twin.row.name, sub: made, next: made?.id ?? c.twin.row.id });
     setPhase('merged');
   }
 
@@ -321,10 +348,12 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
     return (
       <Page title={t('dupTitle')}>
         <DuplicateChoice
-          items={[{ index: 0, name: clash.twin.row.name, next: clash.name, color: tree.color, canMerge: clash.canMerge, kinship: clash.kinship }]}
+          items={[{ index: 0, name: clash.twin.row.name, next: clash.name, color: tree.color, canMerge: clash.canMerge, kinship: clash.kinship, conflicts: clash.about.conflicts, subName: clash.about.subName, parentName: clash.about.parentName }]}
           choices={{ 0: clash.choice }}
+          resolutions={{ 0: clash.resolution }}
           onChoose={(_, choice) => setClash((c) => c && { ...c, choice })}
-          onConfirm={() => void (clash.choice === 'merge' ? mergeNow(clash) : saveSeparate(clash.name))}
+          onResolve={(_, resolution) => setClash((c) => c && { ...c, resolution })}
+          onConfirm={() => void (clash.choice === 'separate' ? saveSeparate(clash.name) : mergeNow(clash))}
           onCancel={() => setPhase('preview')}
         />
       </Page>
@@ -335,7 +364,8 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
     return (
       <Page title={t('mergeReceiptTitle')}>
         <MergeReceipt
-          results={[{ name: merged.name, result: merged.result }]}
+          results={merged.result ? [{ name: merged.name, result: merged.result }] : []}
+          subs={merged.sub ? [merged.sub] : []}
           onContinue={() => {
             closePage();
             go({ name: 'learn', id: merged.next });
