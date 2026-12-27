@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-beta.7
+
+- Synchronisation between your own devices over the local network, without an account or a cloud.
+- Sub-openings and groups, a choice when an import has other moves than yours, and "My mistakes": the mistakes you repeat
+  in your own games. Several chapters can be imported at once.
+- Fetching, indexing, syncing and analysis go on where they were after the screen has been off or the computer asleep.
+  The screen stays on while a sync or a fetch you started is running.
+- Backups hold no keys and no sign-in: after a restore, sign in again.
+- Settings: the columns start on the same line.
+
 ## 1.0.0-beta.6
 
 - RepMaster is now also an Android app, delivered as a signed APK. All packages have a build provenance attestation.
