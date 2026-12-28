@@ -1,6 +1,7 @@
 /** A large repertoire: a full pack is made and merged within about two seconds. */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { MoveNodeData } from '../../src/core/types';
+import type { Device } from './syncHelpers';
 import { chessAt, moveNode, rootNode, T0, world } from './syncHelpers';
 import { makeUci } from 'chessops/util';
 
@@ -24,10 +25,14 @@ function bigTree(size: number) {
 }
 
 describe('a large pack', () => {
-  it('of 5,000 moves and 20,000 log entries is made and merged within 2 seconds', async () => {
+  let a: Device;
+  let b: Device;
+
+  // the test data has a time limit of its own, so that the test times what it is about
+  beforeAll(async () => {
     const w = world();
-    const a = await w.device();
-    const b = await w.device();
+    a = await w.device();
+    b = await w.device();
     const tree = bigTree(5000);
     const id = await a.repos.openings.create({ name: 'Big', color: 'white', sourceKind: 'pgn' }, tree, T0);
     const own = tree.nodes.filter((n) => n.isUserMove).map((n) => n.id);
@@ -38,7 +43,9 @@ describe('a large pack', () => {
       [id, JSON.stringify(own), own.length, T0, T0],
     );
     await a.repos.sync.reconcile(); // stamps the log rows written directly above
+  });
 
+  it('of 5,000 moves and 20,000 log entries is made and merged within 2 seconds', async () => {
     const started = performance.now();
     const text = JSON.stringify(await a.repos.sync.fullPack());
     const made = performance.now();
