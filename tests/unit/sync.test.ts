@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { writeBackup } from '../../src/data/backup';
 import { Repos } from '../../src/data/repositories';
-import { memoryDb } from './nodeDriver';
+import { closeFileDbs, memoryDb } from './nodeDriver';
 import { Clock, stampOf } from '../../src/core/sync/clock';
 import { PACK_VERSION, parsePack, SyncPackError } from '../../src/core/sync/pack';
 import { compareRecords, SYNCED_SETTINGS } from '../../src/core/sync/record';
@@ -257,7 +257,10 @@ describe('merging', () => {
 });
 
 const dir = mkdtempSync(join(tmpdir(), 'repmaster-sync-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => {
+  closeFileDbs();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe('a restored backup', () => {
   it('gets a new device id and forgets the other devices, and both still converge', async () => {

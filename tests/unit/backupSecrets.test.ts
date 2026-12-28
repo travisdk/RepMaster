@@ -8,10 +8,13 @@ import { writeBackup } from '../../src/data/backup';
 import { Repos } from '../../src/data/repositories';
 import { FallbackSecretStore } from '../../src/data/secrets';
 import { finishRestore, moveSecretsOut, noteRestore } from '../../src/data/vault';
-import { memoryDb } from './nodeDriver';
+import { closeFileDbs, memoryDb } from './nodeDriver';
 
 const dir = mkdtempSync(join(tmpdir(), 'repmaster-secrets-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => {
+  closeFileDbs();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const TOKEN = 'lio_VERYSECRETTOKEN';
 const OLD_TOKEN = 'lip_OLDPLAINTEXTTOKEN';

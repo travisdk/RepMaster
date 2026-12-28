@@ -149,7 +149,8 @@ class Batch {
   async apply(db: SqlDriver): Promise<void> {
     if (this.records.length === 0) return;
     const ops = { ...this.lists, records: this.records, expect: this.expect, clock: this.clock.last(), seq: String(this.seq) };
-    await db.execute(`INSERT INTO sync_apply (ops) VALUES (?)`, [JSON.stringify(ops)]);
+    // binary JSON: the trigger reads `ops` once per table, and would otherwise parse the whole text each time
+    await db.execute(`INSERT INTO sync_apply (ops) VALUES (jsonb(?))`, [JSON.stringify(ops)]);
   }
 }
 
