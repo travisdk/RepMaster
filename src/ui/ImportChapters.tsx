@@ -79,7 +79,11 @@ function ChapterRow({ candidate: c, changed, onChange }: { candidate: ImportCand
       <input type="checkbox" checked={c.include} disabled={!playable} onChange={(e) => onChange({ include: e.target.checked })} aria-label={name} />
       <span className="chapter-row-text">
         <span className="peek" onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(true)} onPointerLeave={() => setHover(false)}>
-          <button type="button" className="chapter-peek" aria-expanded={open} onClick={() => setPinned((p) => !p)} onBlur={close} onKeyDown={(e) => e.key === 'Escape' && close()} data-testid="chapter-peek">
+          <button type="button" className="chapter-peek" aria-expanded={open} onClick={(e) => {
+              // WebKit does not focus a button on click, and Escape and leaving it are what close the board
+              e.currentTarget.focus();
+              setPinned((p) => !p);
+            }} onBlur={close} onKeyDown={(e) => e.key === 'Escape' && close()} data-testid="chapter-peek">
             <span className="chapter-title">{name}</span>
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
               <path d="M1 1h14v14H1z" fill="none" stroke="currentColor" />
