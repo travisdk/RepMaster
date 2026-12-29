@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-beta.8
+
+- Analysis: go to an opening by name or ECO code, with its moves; "Analyse this position" brings the moves too.
+- Forms and questions that a click opens are dialogs, sheets on a phone or small menus at the button.
+- The computer's arrows are one colour, ranked by width and strength, side by side when they would cover each other; the
+  line pointed at shows its arrow. All three, only the best or none.
+
 ## 1.0.0-beta.7
 
 - Synchronisation between your own devices over the local network, without an account or a cloud.

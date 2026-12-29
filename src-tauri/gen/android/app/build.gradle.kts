@@ -15,7 +15,7 @@ val tauriProperties = Properties().apply {
 }
 
 /**
- * versionCode from the app's version, so that it grows with every version: 1.0.0-beta.7 is 1000007, 1.0.0 is 1000099.
+ * versionCode from the app's version, so that it grows with every version: 1.0.0-beta.8 is 1000008, 1.0.0 is 1000099.
  * Pre-releases count up to 98.
  */
 fun versionCodeOf(version: String): Int {
