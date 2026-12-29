@@ -15,6 +15,8 @@ async function open(page: Page) {
   await mockEngine(page, { byFen: { [FEN.split(' ').slice(0, 4).join(' ')]: { cp: 30, pv: ['e7e5'], more: [{ cp: 35, pv: ['e7e6'] }, { cp: 60, pv: ['g8f6'] }] } } });
   await page.goto('/');
   await page.getByTestId('nav-analysis').click();
+  // the first line pushes the buttons down as it arrives: a click before that can miss
+  await expect(page.getByTestId('engine-line')).toHaveCount(1);
   await page.getByTestId('new-position').click();
   await page.getByTestId('new-input').fill(FEN);
   await page.getByTestId('new-load').click();
@@ -101,4 +103,18 @@ test('pictures on every board colour', async ({ page, browserName }) => {
     // one set of pictures: WebKit's would be written over Chromium's
     if (browserName === 'chromium') await page.screenshot({ path: `docs/screenshots/93-arrows-${board}-${theme}.png` });
   }
+});
+
+// A board that is drawn anew leaves a drawing of the old one waiting for the next frame: arrows that arrive in between
+// must still reach the board on screen. Slow frames make that gap wide enough to hit every time.
+test('the arrows come back after another page, also when frames are slow', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = (run) => window.setTimeout(() => run(performance.now()), 150);
+    window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  });
+  await open(page);
+  await page.getByTestId('nav-settings').click();
+  await page.getByTestId('back').click();
+  await expect(page.getByTestId('line-mark')).toHaveCount(3);
+  await expect(arrows(page)).toHaveCount(3);
 });

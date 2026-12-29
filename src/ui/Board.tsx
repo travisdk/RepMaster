@@ -78,7 +78,9 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (!host.current || host.current.clientWidth === 0) return;
-        api.set({ drawable: { autoShapes: autoShapes.current } });
+        // written to the state, not through api.set: that leaves a drawing of the elements redrawAll throws away
+        // waiting for the next frame, and arrows arriving before it would be drawn there and never on the new ones
+        api.state.drawable.autoShapes = autoShapes.current;
         api.redrawAll();
       });
     });
