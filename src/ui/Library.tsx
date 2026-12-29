@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ImportCancelled, PackedNotSupported, importEstimate, importPgnFile, readPgnParts, sameNameImports, timeLeft } from '../core/libraryImport';
 import type { ImportProgress } from '../core/libraryImport';
 import type { LibraryGame, LibrarySearch } from '../data/repositories';
+import { Dialog } from './Dialog';
+import { AskPopover } from './AskPopover';
 import { useApp } from './app';
 import { TrashIcon } from './components';
 import { useAsync } from './hooks';
@@ -124,20 +126,24 @@ export function LibraryImport({ start }: { start?: ImportSource }) {
         {t('libraryHelp')}
       </p>
       {ask && (
-        <div className="login-card" role="alert" data-testid="library-duplicate">
+        <Dialog
+          testId="library-duplicate"
+          title={t('libraryTitle')}
+          onClose={() => setAsk(undefined)}
+          cancel={{ testId: 'library-dup-cancel' }}
+          actions={
+            <>
+              <button type="button" className="btn" onClick={() => void runImport(ask.source, ask.name, [])} data-testid="library-add-again">
+                {t('libraryAddAgain')}
+              </button>
+              <button type="button" className="btn primary" onClick={() => void runImport(ask.source, ask.name, ask.ids)} data-testid="library-replace">
+                {t('libraryReplace')}
+              </button>
+            </>
+          }
+        >
           <p>{t('libraryDuplicate', { name: ask.name })}</p>
-          <div className="row-actions">
-            <button className="btn primary" onClick={() => void runImport(ask.source, ask.name, ask.ids)} data-testid="library-replace">
-              {t('libraryReplace')}
-            </button>
-            <button className="btn ghost" onClick={() => void runImport(ask.source, ask.name, [])} data-testid="library-add-again">
-              {t('libraryAddAgain')}
-            </button>
-            <button className="btn ghost" onClick={() => setAsk(undefined)} data-testid="library-dup-cancel">
-              {t('cancel')}
-            </button>
-          </div>
-        </div>
+        </Dialog>
       )}
       {message && (
         <p className="muted small" role="status" data-testid="library-message">
@@ -200,32 +206,36 @@ export function LibrarySection() {
               <span>
                 {i.name} · {t('libraryGames', { n: i.games })}
               </span>
-              {askRemove !== i.id ? (
-                <button className="btn ghost small danger" onClick={() => setAskRemove(i.id)} data-testid="library-remove" aria-label={t('libraryRemove')} {...tip(t('libraryRemove'))}>
-                  <TrashIcon />
-                </button>
-              ) : (
-                <span className="confirm-inline" role="alert" data-testid="library-remove-confirm">
-                  {t('libraryRemoveAsk', { name: i.name, n: i.games })}{' '}
-                  <button
-                    className="btn primary small danger"
-                    disabled={removing}
-                    onClick={() => {
-                      setRemoving(true);
-                      void repos.library.removeImport(i.id).then(() => {
-                        setRemoving(false);
-                        setAskRemove(undefined);
-                        bump();
-                      });
-                    }}
-                    data-testid="library-remove-yes"
-                  >
-                    {removing ? t('libraryRemoving') : t('libraryRemoveYes')}
-                  </button>{' '}
-                  <button className="btn ghost small" disabled={removing} onClick={() => setAskRemove(undefined)}>
-                    {t('cancel')}
-                  </button>
-                </span>
+              <button className="btn ghost small danger" onClick={() => setAskRemove(i.id)} data-testid="library-remove" aria-label={t('libraryRemove')} {...tip(t('libraryRemove'))}>
+                <TrashIcon />
+              </button>
+              {askRemove === i.id && (
+                <Dialog
+                  testId="library-remove-confirm"
+                  title={t('libraryRemove')}
+                  locked={removing}
+                  onClose={() => setAskRemove(undefined)}
+                  actions={
+                    <button
+                      type="button"
+                      className="btn danger"
+                      disabled={removing}
+                      onClick={() => {
+                        setRemoving(true);
+                        void repos.library.removeImport(i.id).then(() => {
+                          setRemoving(false);
+                          setAskRemove(undefined);
+                          bump();
+                        });
+                      }}
+                      data-testid="library-remove-yes"
+                    >
+                      {removing ? t('libraryRemoving') : t('libraryRemoveYes')}
+                    </button>
+                  }
+                >
+                  <p>{t('libraryRemoveAsk', { name: i.name, n: i.games })}</p>
+                </Dialog>
               )}
             </li>
           ))}
@@ -239,7 +249,7 @@ function LibrarySearchBox({ excluded, allLeftOut }: { excluded: number[]; allLef
   const { repos, t, go, version, bump } = useApp();
   const [q, setQ] = useState({ player: '', opening: '', year: '' });
   const [found, setFound] = useState<LibraryGame[] | undefined>();
-  const [askDelete, setAskDelete] = useState<number | undefined>();
+  const [askDelete, setAskDelete] = useState<{ id: number; at: HTMLElement } | undefined>();
   const excludedKey = excluded.join(',');
   async function search() {
     const year = Number(q.year);
@@ -297,29 +307,11 @@ function LibrarySearchBox({ excluded, allLeftOut }: { excluded: number[]; allLef
                 {g.eco ? ` · ${g.eco}` : ''}
                 {g.opening ? ` · ${g.opening}` : ''}
               </button>
-              {askDelete !== g.id ? (
-                <button className="btn ghost small danger" onClick={() => setAskDelete(g.id)} data-testid="library-game-delete" aria-label={t('delete')} {...tip(t('delete'))}>
-                  <TrashIcon />
-                </button>
-              ) : (
-                <span className="confirm-inline" role="alert" data-testid="library-game-confirm">
-                  {t('gameDeleteAsk')}{' '}
-                  <button
-                    className="btn primary small danger"
-                    onClick={() =>
-                      void repos.library.removeGame(g.id).then(() => {
-                        setAskDelete(undefined);
-                        bump();
-                      })
-                    }
-                    data-testid="library-game-yes"
-                  >
-                    {t('gameDeleteYes')}
-                  </button>{' '}
-                  <button className="btn ghost small" onClick={() => setAskDelete(undefined)}>
-                    {t('cancel')}
-                  </button>
-                </span>
+              <button className="btn ghost small danger" onClick={(e) => setAskDelete(askDelete?.id === g.id ? undefined : { id: g.id, at: e.currentTarget })} aria-haspopup="menu" data-menu-trigger data-testid="library-game-delete" aria-label={t('delete')} {...tip(t('delete'))}>
+                <TrashIcon />
+              </button>
+              {askDelete?.id === g.id && (
+                <AskPopover anchor={askDelete.at} testId="library-game-confirm" question={t('gameDeleteAsk')} yes={t('gameDeleteYes')} yesTestId="library-game-yes" onYes={() => void repos.library.removeGame(g.id).then(bump)} onClose={() => setAskDelete(undefined)} />
               )}
             </li>
           ))}

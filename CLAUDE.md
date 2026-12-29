@@ -55,6 +55,10 @@ Rules:
 - Read screenshots and whole log files only when a test fails and they are needed.
 - Never read `src/data/wikibooks/positions.json` in its entirety.
 
+## UI-regler
+
+En formular eller bekræftelse, der åbnes af et klik, åbner i den fælles dialog (`src/ui/Dialog.tsx`) eller som popover ved knappen (`src/ui/AskPopover.tsx`), aldrig som en sektion længere nede på siden. Undtagelse: sider, hvor formularen er hovedindholdet.
+
 ## Licens og andres kode
 
 RepMaster er AGPL-3.0-only. Derfor:

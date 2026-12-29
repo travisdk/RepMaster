@@ -34,6 +34,7 @@ test('a fetch of games cut off by the screen going off goes on and finishes', as
   });
   await page.goto('/');
   await page.getByTestId('nav-settings').click();
+  await page.getByTestId('chesscom-edit').click();
   await page.getByTestId('chesscom-user').fill('testuser');
   await page.getByTestId('chesscom-fetch').click();
   await expect(page.getByTestId('syncing-chesscom')).toContainText('month 2 of 3');

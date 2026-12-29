@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { chooseSide, continueAfterImport, mockEngine, mockNetwork, playExpected, playLearnLine, playMove } from './helpers';
+import { chooseSide, continueAfterImport, mockEngine, mockNetwork, playExpected, playLearnLine, playMove, expectDialog } from './helpers';
 
 const ACCELERATED = '1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 g6 5. Nc3 Bg7 *';
 const HYPER = '1. e4 c5 2. Nf3 g6 3. d4 cxd4 4. Nxd4 Bg7 5. Nc3 Nc6 *';
@@ -151,6 +151,7 @@ test('a move set aside can be played instead from the tree, and the earlier bran
   // the set-aside branch can be moved out into a sub-opening of its own
   await page.getByTestId('others-show').click();
   await page.getByTestId('tree-move-sub').click();
+  await expectDialog(page, 'move-sub-ask');
   await expect(page.getByTestId('move-sub-name')).toHaveValue('Sicilian Defense: Hyperaccelerated Dragon');
   await page.getByTestId('move-sub-yes').click();
   // the opening keeps its own moves and is now the parent: "All" and the new one

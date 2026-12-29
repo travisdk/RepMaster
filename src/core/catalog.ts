@@ -1,6 +1,7 @@
 import { Chess } from 'chessops/chess';
 import { makeFen } from 'chessops/fen';
 import { makeSan, parseSan } from 'chessops/san';
+import { makeUci } from 'chessops/util';
 import type { Position } from 'chessops/chess';
 import type { CatalogOpening } from './types';
 import { START_FEN, positionFromFen } from './chessutil';
@@ -285,4 +286,17 @@ export function suggestColor(o: Pick<CatalogOpening, 'name' | 'family' | 'moves'
   if (/^(Latvian|Englund|Elephant|Albin)/.test(f)) return 'black';
   if (black || queensGambit) return 'black';
   return 'white';
+}
+
+/** The moves of a catalogue line as UCI, from the usual start position. */
+export function openingUcis(o: Pick<CatalogOpening, 'moves'>): string[] {
+  const pos = Chess.default();
+  const out: string[] = [];
+  for (const san of o.moves) {
+    const move = parseSan(pos, san);
+    if (!move) break;
+    out.push(makeUci(move));
+    pos.play(move);
+  }
+  return out;
 }

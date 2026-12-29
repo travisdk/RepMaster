@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { continueAfterImport, chooseSide, mockNetwork } from './helpers';
+import { continueAfterImport, chooseSide, mockNetwork, expectDialog } from './helpers';
 
 const game = (n: number, black: string, control = '180+2') =>
   `[Event "Live Chess"]\n[Site "Chess.com"]\n[White "TestUser"]\n[Black "${black}"]\n[Date "2026.01.0${n}"]\n[Result "1-0"]\n[UTCDate "2026.01.0${n}"]\n[UTCTime "10:00:00"]\n[TimeControl "${control}"]\n[Link "https://www.chess.com/game/live/${n}"]\n\n1. d4 {[%clk 0:03:00]} 1... d5 {[%clk 0:02:59]} 2. Bf4 {[%clk 0:02:58]} 1-0\n`;
@@ -31,10 +31,14 @@ test('the games are fetched by username, listed under Games, shown at a position
   await page.getByTestId('nav-settings').click();
   const section = page.getByTestId('chesscom-section');
 
+  await page.getByTestId('chesscom-edit').click();
+  await expectDialog(page, 'chesscom-dialog');
   await page.getByTestId('chesscom-user').fill('nobody');
   await page.getByTestId('chesscom-fetch').click();
   await expect(page.getByTestId('chesscom-problem')).toContainText('no user with that name');
 
+  await page.getByTestId('chesscom-edit').click();
+  await expectDialog(page, 'chesscom-dialog');
   await page.getByTestId('chesscom-user').fill('testuser');
   await page.getByTestId('chesscom-fetch').click();
   await expect(page.getByTestId('chesscom-last')).toBeVisible();
@@ -69,6 +73,7 @@ test('the games are fetched by username, listed under Games, shown at a position
 
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('chesscom-remove').click();
+  await expectDialog(page, 'chesscom-remove-ask');
   await page.getByTestId('chesscom-remove-yes').click();
   await expect(page.getByTestId('chesscom-remove')).toHaveCount(0);
   await page.getByTestId('nav-games').click();

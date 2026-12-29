@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { chooseSide, continueAfterImport, dragMove, mockNetwork, playLearnLine, playMove } from './helpers';
+import { chooseSide, continueAfterImport, dragMove, mockNetwork, playLearnLine, playMove, expectDialog } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await mockNetwork(page);
@@ -206,7 +206,9 @@ test('the side mark opens "switch side" with its warning; it is shown in Danish 
   await expect(board(page)).toHaveClass(/orientation-black/);
   await page.getByTestId('color-badge').click();
   await expect(page.getByTestId('switch-confirm')).toBeVisible();
+  await expectDialog(page, 'switch-confirm');
   await expect(page.getByTestId('switch-confirm')).toContainText('progress');
+  await page.getByTestId('dialog-cancel').click();
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('language').selectOption('da');
   await page.getByTestId('nav-repertoire').click();

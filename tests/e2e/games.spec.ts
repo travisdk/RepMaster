@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockNetwork, playMove } from './helpers';
+import { mockNetwork, playMove, expectDialog } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await mockNetwork(page);
@@ -34,6 +34,7 @@ test('a game against the computer is saved while it is played, can be continued,
 
   // resign, then the finished game is in My games and can be replayed
   await page.getByTestId('play-resign').click();
+  await expectDialog(page, 'play-resign-ask');
   await page.getByTestId('play-resign-yes').click();
   await expect(page.getByTestId('result-panel')).toHaveAttribute('data-reason', 'resigned');
   await page.getByTestId('play-new').click();

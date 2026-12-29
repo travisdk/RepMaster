@@ -20,7 +20,22 @@ const EDGE = 8;
  * drawn on the page itself, so no scrolling box cuts it off, and it stays inside the window: above the element or to
  * the left of it when there is no room below or to the right.
  */
-export function TreeMenu({ anchor, items, label, onClose }: { anchor: () => Element | null; items: MenuItem[]; label: string; onClose: (refocus: boolean) => void }) {
+export function TreeMenu({
+  anchor,
+  items,
+  label,
+  onClose,
+  heading,
+  testId = 'tree-menu',
+}: {
+  anchor: () => Element | null;
+  items: MenuItem[];
+  label: string;
+  onClose: (refocus: boolean) => void;
+  /** A question above the items, for a small choice at a button. */
+  heading?: string;
+  testId?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number; maxHeight: number }>();
   const close = useRef(onClose);
@@ -98,8 +113,13 @@ export function TreeMenu({ anchor, items, label, onClose }: { anchor: () => Elem
       style={at ?? { left: 0, top: 0, visibility: 'hidden' }}
       onKeyDown={onKey}
       onContextMenu={(e) => e.preventDefault()}
-      data-testid="tree-menu"
+      data-testid={testId}
     >
+      {heading && (
+        <p className="menu-heading" role="none">
+          {heading}
+        </p>
+      )}
       {items.map((item) => (
         <div key={item.testId} role="none" className={item.separated ? 'separated' : undefined}>
           <button type="button" role="menuitem" tabIndex={-1} className={item.danger ? 'danger' : undefined} disabled={item.disabled} onClick={item.run} data-testid={item.testId}>

@@ -5,7 +5,7 @@ import type { Transport } from '../../src/core/sync/protocol';
 import { hostFor, memoryKeys } from '../unit/lanHelpers';
 import { nodePake } from '../unit/pakeHelper';
 import { createOpening, world } from '../unit/syncHelpers';
-import { mockNetwork } from './helpers';
+import { mockNetwork, expectDialog } from './helpers';
 
 /** The app as a desktop or a phone, with sync; the network is replaced by functions of the test. */
 async function open(page: Page, role: 'desktop' | 'phone', send?: (message: string) => Promise<string>) {
@@ -43,6 +43,8 @@ test('phone: pair, sync with a receipt, and friendly messages', async ({ page })
   const { code } = host.addDevice();
   const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
 
+  await page.getByTestId('sync-ask-open').click();
+  await expectDialog(page, 'sync-pair-dialog');
   await page.getByTestId('sync-host').fill('my computer');
   await page.getByTestId('sync-code-input').fill(code);
   await page.getByTestId('sync-pair').click();
@@ -85,6 +87,7 @@ test('desktop: off until turned on, a code, a paired device that syncs and is re
   await page.getByTestId('sync-on').check();
   await expect(page.getByTestId('sync-address')).toHaveText('Address: 192.168.1.20 · port 47615');
   await page.getByTestId('sync-add').click();
+  await expectDialog(page, 'sync-code-box');
   const code = (await page.getByTestId('sync-code').innerText()).replace(/\D/g, '');
   expect(code).toMatch(/^\d{6}$/);
 
@@ -102,6 +105,8 @@ test('desktop: off until turned on, a code, a paired device that syncs and is re
   await expect(section.getByTestId('sync-devices')).toContainText('Last synced');
 
   await page.getByTestId('sync-remove').click();
+  await expectDialog(page, 'sync-remove-ask');
+  await page.getByTestId('sync-remove-yes').click();
   await expect(page.getByTestId('sync-devices')).toHaveCount(0);
   await expect(syncWith(transport, link, phone.repos.sync, keys)).rejects.toMatchObject({ problem: 'unknown' });
 

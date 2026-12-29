@@ -13,7 +13,8 @@ let escaped: HTMLElement | undefined;
 export function handleBack(canGoBack: boolean, back: () => void): boolean {
   const layer = openLayer();
   // some questions have no Escape of their own: still there at the next press, the page goes back instead
-  if (layer && layer !== escaped) {
+  // a dialog that asks before it discards stays: the next press answers it, the page behind is never left
+  if (layer && (layer !== escaped || layer.getAttribute('aria-modal') === 'true')) {
     escaped = layer;
     const focused = document.activeElement;
     const target = focused instanceof HTMLElement && layer.contains(focused) ? focused : layer;

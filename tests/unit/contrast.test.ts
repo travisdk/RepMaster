@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACCENTS, BOARD_COLORS, resolveTheme } from '../../src/core/appearance';
 import { BRUSHES } from '../../src/core/boardMarks';
+import { RANK_OPACITY } from '../../src/core/engineArrows';
 import type { BrushName } from '../../src/core/boardMarks';
 
 /** The colours are read from the style sheet itself, so what is checked here is what is shown. */
@@ -147,8 +148,22 @@ describe.each(['light', 'dark'] as const)('arrows and square marks, %s theme', (
   it.each(BOARD_COLORS)('arrows of different meaning differ in lightness on the %s board', (board) => {
     const v = marksOf(theme, board);
     const light = (name: BrushName) => luminance(rgb(v[`mark-${name}`]!)) + 0.05;
-    const apart: [BrushName, BrushName][] = [['main', 'played'], ['main', 'second'], ['main', 'third'], ['second', 'third'], ['yellow', 'green'], ['yellow', 'red'], ['green', 'red']];
+    const apart: [BrushName, BrushName][] = [['main', 'played'], ['main', 'second'], ['yellow', 'green'], ['yellow', 'red'], ['green', 'red']];
     for (const [a, b] of apart) expect(Math.max(light(a), light(b)) / Math.min(light(a), light(b)), `${a} and ${b}`).toBeGreaterThanOrEqual(1.25);
+  });
+
+  // a suggestion's fill is faded by its rank inside a rim of full strength; the best is asked for 4.5:1, the others 3:1
+  it.each(BOARD_COLORS)('the suggestion arrows of every rank stand out on the %s board', (board) => {
+    const v = marksOf(theme, board);
+    for (const [rank, opacity] of RANK_OPACITY.entries()) {
+      for (const square of squares(board)) {
+        const rim = rgb(v['mark-rim']!);
+        const fill = mix(rgb(v['mark-main']!), square, opacity);
+        const need = rank === 0 ? 4.5 : 3;
+        expect(Math.max(contrast(rim, square), contrast(fill, square)), `rank ${rank + 1} on its square`).toBeGreaterThanOrEqual(need);
+        expect(contrast(fill, rim), `rank ${rank + 1} against its rim`).toBeGreaterThanOrEqual(need);
+      }
+    }
   });
 
   it.each(BOARD_COLORS)('the last move and the chosen square show on the %s board', (board) => {

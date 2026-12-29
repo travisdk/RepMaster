@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { mockNetwork } from './helpers';
+import { mockNetwork, expectDialog } from './helpers';
 import type { Mocks } from './helpers';
 
 const line = (id: string, createdAt: number, black: string) =>
@@ -11,8 +11,11 @@ const GAMES = [line('aaaaaaaa', 1000, 'Ada'), line('bbbbbbbb', 2000, 'Bo')].join
 async function signIn(page: Page) {
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('lichess-section').getByText('Advanced').click();
+  await page.getByTestId('token-open').click();
+  await expectDialog(page, 'token-dialog');
   await page.getByTestId('token').fill('lio_TEST');
-  await page.getByTestId('token').blur();
+  await page.getByTestId('token-save').click();
+  await expect(page.getByTestId('token-dialog')).toHaveCount(0);
 }
 
 const asked = (mocks: Mocks) => mocks.requests.filter((u) => u.includes('/api/games/user/'));
@@ -37,6 +40,7 @@ test('asked once after signing in; yes fetches the games, and they can be remove
 
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('sync-remove').click();
+  await expectDialog(page, 'sync-remove-ask');
   await page.getByTestId('sync-remove-yes').click();
   await expect(page.getByTestId('sync-toggle')).not.toBeChecked();
   await page.getByTestId('nav-games').click();

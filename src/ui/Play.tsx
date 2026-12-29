@@ -29,6 +29,7 @@ import { playUci } from '../core/engine';
 import type { Color } from '../core/types';
 import type { PlayedGameInput, PlayedGameRow } from '../data/repositories';
 import type { Key } from '../i18n';
+import { AskPopover } from './AskPopover';
 import { useApp } from './app';
 import { usePageShown } from './keepAlive';
 import { Board } from './Board';
@@ -342,7 +343,7 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
   const [hint, setHint] = useState<{ fen: string; orig: string; dest: string } | undefined>();
   const [hints, setHints] = useState(setup.resume?.hints ?? 0);
   const [msg, setMsg] = useState<Key | undefined>();
-  const [confirmResign, setConfirmResign] = useState(false);
+  const [resignAt, setResignAt] = useState<HTMLElement | undefined>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -614,20 +615,11 @@ function PlayGame({ setup, onNew, onAgain }: { setup: Setup; onNew: () => void; 
               <button className="btn ghost" onClick={() => void offerDraw()} data-testid="play-draw" {...tipOff(!myTurn, t('tipShowTurn'))}>
                 {t('offerDraw')}
               </button>
-              {!confirmResign ? (
-                <button className="btn ghost" onClick={() => setConfirmResign(true)} data-testid="play-resign">
-                  {t('resign')}
-                </button>
-              ) : (
-                <span className="confirm-inline" role="alert">
-                  {t('resignSure')}{' '}
-                  <button className="btn primary" onClick={() => { setGame((g) => resign(g, me)); setConfirmResign(false); }} data-testid="play-resign-yes">
-                    {t('resignYes')}
-                  </button>{' '}
-                  <button className="btn ghost" onClick={() => setConfirmResign(false)}>
-                    {t('cancel')}
-                  </button>
-                </span>
+              <button className="btn ghost" onClick={(e) => setResignAt(resignAt ? undefined : e.currentTarget)} aria-haspopup="menu" aria-expanded={!!resignAt} data-menu-trigger data-testid="play-resign">
+                {t('resign')}
+              </button>
+              {resignAt && (
+                <AskPopover anchor={resignAt} testId="play-resign-ask" question={t('resignSure')} yes={t('resignYes')} yesTestId="play-resign-yes" onYes={() => setGame((g) => resign(g, me))} onClose={() => setResignAt(undefined)} />
               )}
             </div>
           )}

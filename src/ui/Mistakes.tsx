@@ -12,6 +12,7 @@ import { analyseMistakes, collectGames, fixMove, repertoireFor, trainPosition } 
 import type { MistakeChoice, MistakeScope, Progress, StoredReport } from '../data/mistakes';
 import type { Color } from '../core/types';
 import type { Key } from '../i18n';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import { usePageShown } from './keepAlive';
 import { Board } from './Board';
@@ -449,7 +450,11 @@ function FindingActions({ f, color, onTrain, fixing, setFixing }: { f: Finding; 
           </button>
         )}
       </p>
-      {fixing && f.openingId !== undefined && <FixMove f={f} color={color} openingId={f.openingId} />}
+      {fixing && f.openingId !== undefined && (
+        <Dialog testId="fix-dialog" title={t('mistakesFix')} onClose={() => setFixing(false)} cancel={{ label: t('close') }}>
+          <FixMove f={f} color={color} openingId={f.openingId} />
+        </Dialog>
+      )}
     </>
   );
 }

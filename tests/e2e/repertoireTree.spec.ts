@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { chooseSide, continueAfterImport, mockNetwork, playLearnLine } from './helpers';
+import { chooseSide, continueAfterImport, mockNetwork, playLearnLine, expectDialog } from './helpers';
 
 /**
  * Three lines for Black: 3. Bb5 a6 (main), 3. Bc4 Bc5 (a branch of 3. Bb5) and 2. Bc4 Nf6 (a branch of 2. Nf3).
@@ -148,11 +148,13 @@ test('"Delete branch" says how many moves and lines go, and removes them once co
   await branch.getByTestId('nt-move').first().click();
 
   await page.getByTestId('tree-delete').click();
+  await expectDialog(page, 'tree-delete-ask');
   await expect(page.getByTestId('tree-delete-ask')).toContainText('Delete the branch from 3. Bc4? 2 moves and 1 line will be gone.');
   await page.getByTestId('tree-delete-no').click();
   await expect(move(page, 'Bc5')).toHaveCount(1);
 
   await page.getByTestId('tree-delete').click();
+  await expectDialog(page, 'tree-delete-ask');
   await page.getByTestId('tree-delete-yes').click();
   await expect(move(page, 'Bc5')).toHaveCount(0);
   await expect(page.getByTestId('tree-bar')).toBeVisible();

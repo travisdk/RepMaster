@@ -8,7 +8,6 @@ import { isAuthRequired } from '../core/lichess';
 import { buildTree, parseChapters } from '../core/pgn';
 import { RepertoireBuilder, countUserMoves, preparedness, removeBranch, toOpeningTree } from '../core/repertoireBuilder';
 import type { BuildParams, BuiltNode, BuiltTree, Candidate } from '../core/repertoireBuilder';
-import { searchCatalog } from '../core/search';
 import type { Color, OpeningTree } from '../core/types';
 import { lookupWiki } from '../core/wikibooks';
 import { saveBuilt } from '../data/builtRepertoire';
@@ -26,6 +25,7 @@ import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
 import { loadWikiIndex } from '../data/wikibooks';
 import type { Key } from '../i18n';
 import { useApp } from './app';
+import { OpeningSearch } from './OpeningSearch';
 import { useClosePage } from './keepAlive';
 import { Page, ProgressBar, TrashIcon } from './components';
 import { OwnStart, suggestedName } from './OwnStart';
@@ -127,9 +127,6 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
   const level = levelOf(settings.playerLevel);
   const signedIn = authState.phase === 'in';
 
-  const [query, setQuery] = useState('');
-  const hits = useMemo(() => searchCatalog(catalog, query, 6), [catalog, query]);
-
   /** A request for an opening or colour while this guide is under way: nothing is lost before the user says so. */
   const requestKey = initialUcis?.length ? JSON.stringify(['own', initialUcis, initialColor ?? null]) : initialPath ? JSON.stringify([initialPath, initialColor ?? null]) : '';
   useEffect(() => {
@@ -178,7 +175,6 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
     setBusy(false);
     setWaiting(false);
     setProgress({ done: 0, pending: 0 });
-    setQuery('');
     setPhase('steps');
     builderRef.current = undefined;
     paramsRef.current = undefined;
@@ -560,25 +556,18 @@ export function BuildPage({ path: initialPath, color: initialColor, ucis: initia
                 )}
               </p>
             ) : (
-              <div>
-                <input type="search" value={query} placeholder={t('buildSearchOpening')} onChange={(e) => setQuery(e.target.value)} data-testid="build-search" />
-                <ul className="pick-list">
-                  {hits.map((h) => (
-                    <li key={h.group.key}>
-                      <button
-                        className="link-button"
-                        onClick={() => {
-                          setPath(h.group.path);
-                          setColor(suggestColor(h.group.opening));
-                        }}
-                        data-testid="build-pick"
-                      >
-                        {h.group.title}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <OpeningSearch
+                inline
+                testId="build-search"
+                listTestId="build-results"
+                itemTestId="build-pick"
+                placeholder={t('buildSearchOpening')}
+                limit={6}
+                onPick={(g) => {
+                  setPath(g.path);
+                  setColor(suggestColor(g.opening));
+                }}
+              />
             )}
             <div className="own-choice">
               <p className="muted">{t('buildOwnHint')}</p>

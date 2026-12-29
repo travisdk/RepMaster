@@ -1,6 +1,7 @@
 /** Settings and Home: sync with your other devices. Not shown where there is no sync (the web demo, a browser). */
 import { useState } from 'react';
 import type { Key } from '../i18n';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import type { AskProblem, LanSync } from './lanSync';
 
@@ -87,9 +88,37 @@ function useWhen() {
     at === null ? t('lanNever') : t('lanLast', { when: new Date(at).toLocaleString(settings.language === 'da' ? 'da-DK' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) });
 }
 
+/** The question before a paired device is forgotten. */
+function RemoveLink({ name, onClose, onRemove }: { name: string; onClose: () => void; onRemove: () => void }) {
+  const { t } = useApp();
+  return (
+    <Dialog
+      testId="sync-remove-ask"
+      title={t('lanRemove')}
+      onClose={onClose}
+      actions={
+        <button
+          type="button"
+          className="btn danger"
+          onClick={() => {
+            onClose();
+            onRemove();
+          }}
+          data-testid="sync-remove-yes"
+        >
+          {t('lanRemove')}
+        </button>
+      }
+    >
+      <p>{t('lanRemoveAsk', { name })}</p>
+    </Dialog>
+  );
+}
+
 function AnswerSection({ lan }: { lan: LanSync }) {
   const { t } = useApp();
   const when = useWhen();
+  const [removing, setRemoving] = useState<{ link: string; name: string }>();
   return (
     <section className="panel" data-testid="sync-answer">
       <h2>{t('lanTitle')}</h2>
@@ -108,23 +137,21 @@ function AnswerSection({ lan }: { lan: LanSync }) {
           <p data-testid="sync-address">
             {lan.listening.address ? t('lanAddress', { address: lan.listening.address, port: lan.listening.port }) : t('lanNoNetwork')}
           </p>
-          {lan.code ? (
-            <div className="sync-code" data-testid="sync-code-box">
-              <p>{t('lanEnterCode')}</p>
-              <p className="sync-code-digits" data-testid="sync-code">
-                {lan.code.code.slice(0, 3)} {lan.code.code.slice(3)}
-              </p>
-              <p className="muted small">{t('lanCodeExpires')}</p>
-              <button className="btn ghost small" onClick={lan.stopAdding}>
-                {t('cancel')}
-              </button>
-            </div>
-          ) : (
-            <p>
-              <button className="btn" onClick={lan.addDevice} data-testid="sync-add">
-                {t('lanAddDevice')}
-              </button>
-            </p>
+          <p>
+            <button className="btn" onClick={lan.addDevice} data-testid="sync-add">
+              {t('lanAddDevice')}
+            </button>
+          </p>
+          {lan.code && (
+            <Dialog testId="sync-code-box" title={t('lanAddDevice')} onClose={lan.stopAdding}>
+              <div className="sync-code">
+                <p>{t('lanEnterCode')}</p>
+                <p className="sync-code-digits" data-testid="sync-code">
+                  {lan.code.code.slice(0, 3)} {lan.code.code.slice(3)}
+                </p>
+                <p className="muted small">{t('lanCodeExpires')}</p>
+              </div>
+            </Dialog>
           )}
         </>
       )}
@@ -137,13 +164,20 @@ function AnswerSection({ lan }: { lan: LanSync }) {
                 <span>
                   {d.name} <span className="muted small">{when(d.lastSynced)}</span>
                 </span>
-                <button className="btn ghost" onClick={() => void lan.removeDevice(d.link)} data-testid="sync-remove">
+                <button className="btn ghost" onClick={() => setRemoving(d)} data-testid="sync-remove">
                   {t('lanRemove')}
                 </button>
               </li>
             ))}
           </ul>
         </>
+      )}
+      {removing && (
+        <RemoveLink
+          name={removing.name}
+          onClose={() => setRemoving(undefined)}
+          onRemove={() => void lan.removeDevice(removing.link)}
+        />
       )}
     </section>
   );
@@ -156,27 +190,22 @@ function AskSection({ lan }: { lan: LanSync }) {
   const [code, setCode] = useState('');
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
   const computer = lan.computer;
-  // on a desktop this is the less usual side, so it is folded away until wanted
-  const folded = lan.canAnswer && !computer && !open;
+  const closePair = () => {
+    setOpen(false);
+    setAddress('');
+    setCode('');
+  };
 
   async function connect() {
-    if (await lan.pairWith(address, code)) {
-      setCode('');
-      setOpen(false);
-    }
+    if (await lan.pairWith(address, code)) closePair();
   }
 
   return (
     <section className="panel" data-testid="sync-ask">
       <h2>{t('lanComputerTitle')}</h2>
-      {folded ? (
-        <p>
-          <button className="btn ghost" onClick={() => setOpen(true)} data-testid="sync-ask-open">
-            {t('lanAskOpen')}
-          </button>
-        </p>
-      ) : computer ? (
+      {computer ? (
         <>
           <p data-testid="sync-computer">
             <strong>{computer.name}</strong>{' '}
@@ -192,44 +221,73 @@ function AskSection({ lan }: { lan: LanSync }) {
               className="btn ghost"
               onClick={() => {
                 setAddress(computer.address);
-                setEditing(!editing);
+                setEditing(true);
               }}
               data-testid="sync-change-address"
             >
               {t('lanChangeAddress')}
             </button>
-            <button className="btn ghost" onClick={() => void lan.forgetComputer()} disabled={lan.busy !== null} data-testid="sync-forget">
+            <button className="btn ghost" onClick={() => setForgetting(true)} disabled={lan.busy !== null} data-testid="sync-forget">
               {t('lanRemove')}
             </button>
           </div>
           {editing && (
-            <div className="row">
+            <Dialog
+              testId="sync-address-dialog"
+              title={t('lanChangeAddress')}
+              dirty={address !== computer.address}
+              onClose={() => setEditing(false)}
+              onSubmit={() => void lan.setAddress(address).then((ok) => ok && setEditing(false))}
+              actions={
+                <button type="submit" className="btn primary" data-testid="sync-save-address">
+                  {t('lanSave')}
+                </button>
+              }
+            >
               <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} inputMode="decimal" aria-label={t('lanAddressLabel')} data-testid="sync-new-address" />
-              <button className="btn" onClick={async () => (await lan.setAddress(address)) && setEditing(false)} data-testid="sync-save-address">
-                {t('lanSave')}
-              </button>
-            </div>
+              <SyncStatus lan={lan} />
+            </Dialog>
           )}
+          {forgetting && <RemoveLink name={computer.name} onClose={() => setForgetting(false)} onRemove={() => void lan.forgetComputer()} />}
         </>
       ) : (
         <>
-          <p className="muted small">{t('lanPairHint')}</p>
-          <label className="field-row">
-            <span>{t('lanAddressLabel')}</span>
-            <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} inputMode="decimal" placeholder="192.168.1.20" autoComplete="off" spellCheck={false} data-testid="sync-host" />
-          </label>
-          <label className="field-row">
-            <span>{t('lanCodeLabel')}</span>
-            <input type="text" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="off" data-testid="sync-code-input" />
-          </label>
           <p>
-            <button className="btn primary" onClick={() => void connect()} disabled={lan.busy !== null || code.length !== 6 || !address.trim()} data-testid="sync-pair">
-              {t('lanPair')}
+            <button className="btn ghost" onClick={() => setOpen(true)} data-testid="sync-ask-open">
+              {t(lan.canAnswer ? 'lanAskOpen' : 'lanPairOpen')}
             </button>
           </p>
+          {open && (
+            <Dialog
+              testId="sync-pair-dialog"
+              title={t('lanPair')}
+              dirty={address.trim() !== '' || code !== ''}
+              onClose={closePair}
+              onSubmit={() => {
+                if (lan.busy === null && code.length === 6 && address.trim()) void connect();
+              }}
+              actions={
+                <button type="submit" className="btn primary" disabled={lan.busy !== null || code.length !== 6 || !address.trim()} data-testid="sync-pair">
+                  {t('lanPair')}
+                </button>
+              }
+            >
+              <p className="muted small">{t('lanPairHint')}</p>
+              <label className="field-row">
+                <span>{t('lanAddressLabel')}</span>
+                <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} inputMode="decimal" placeholder="192.168.1.20" autoComplete="off" spellCheck={false} data-testid="sync-host" />
+              </label>
+              <label className="field-row">
+                <span>{t('lanCodeLabel')}</span>
+                <input type="text" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="off" data-testid="sync-code-input" />
+              </label>
+              <SyncStatus lan={lan} />
+            </Dialog>
+          )}
         </>
       )}
-      <SyncStatus lan={lan} />
+      {/* an open dialog shows the state itself */}
+      {!open && !editing && <SyncStatus lan={lan} />}
     </section>
   );
 }

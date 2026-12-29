@@ -6,6 +6,8 @@ import { useLayoutEffect, useRef } from 'react';
 import { BRUSHES } from '../core/boardMarks';
 import type { RoleShape } from '../core/boardMarks';
 import { destsOf, turnOf } from '../core/chessutil';
+import { arrowsSvg } from '../core/engineArrows';
+import type { EngineArrow } from '../core/engineArrows';
 import type { Shape } from '../core/types';
 import { useApp } from './app';
 import { CapturedRow } from './CapturedRow';
@@ -19,6 +21,8 @@ export interface BoardProps {
   shapes?: (Shape | RoleShape)[];
   /** The main arrow, drawn on top: the move to play. */
   arrow?: { orig: string; dest: string };
+  /** The computer's suggestions, drawn by the app itself (see core/engineArrows.ts). */
+  engine?: readonly EngineArrow[];
   /** When set, the user can move this colour's pieces; called with the board squares. */
   interactive?: { color: 'white' | 'black' | 'both'; onMove: (orig: string, dest: string) => void } | null;
   animate?: boolean;
@@ -35,7 +39,7 @@ export interface BoardProps {
 }
 
 /** Thin React wrapper around chessground. */
-export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, animate = true, className, mini, testId, nonce, check, captured = !mini }: BoardProps) {
+export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, animate = true, className, mini, testId, nonce, check, engine, captured = !mini }: BoardProps) {
   const { settings } = useApp();
   const host = useRef<HTMLDivElement>(null);
   const cg = useRef<Api | null>(null);
@@ -99,6 +103,7 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
       brush: 'role' in s ? s.role : s.color,
     }));
     if (arrow) auto.push({ orig: arrow.orig as Key, dest: arrow.dest as Key, brush: 'main' });
+    if (engine?.length) auto.push({ orig: 'a1', customSvg: { html: arrowsSvg(engine, orientation) } });
     autoShapes.current = auto;
     const sized = !!host.current && host.current.clientWidth > 0;
     let dests: Map<Key, Key[]> | undefined;
@@ -128,7 +133,7 @@ export function Board({ fen, orientation, lastMove, shapes, arrow, interactive, 
       api.cancelMove();
       api.selectSquare(null);
     }
-  }, [fen, orientation, lastMove, shapes, arrow, interactive, mini, nonce, check]);
+  }, [fen, orientation, lastMove, shapes, arrow, engine, interactive, mini, nonce, check]);
 
   const board = <div ref={host} className={`board ${className ?? ''}`} data-testid={testId} data-fen={fen} />;
   if (!captured) return board;

@@ -10,6 +10,7 @@ import { Page, ProgressBar, YouAreIn } from './components';
 import { isLowCoverage } from './extendUi';
 import { BoardBar, useFlip } from './color';
 import { PositionActions } from './PositionActions';
+import { pathTo } from '../core/tree';
 import { useAsync, useKeys, useThreeColumns } from './hooks';
 import { DueTactics } from './Tactics';
 import { tacticsQuota } from '../core/puzzle';
@@ -127,6 +128,14 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
   const [commentRound, setCommentRound] = useState(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>(openings.get(session.plan.items[0]!.openingId)!.color);
   const flip = useFlip(orientation);
+  /** The moves to a position of a trained line, so that analysis gets them too. */
+  const lineTo = (at: string) => {
+    for (const { tree } of openings.values()) {
+      const node = tree.nodes.find((n) => n.fen === at);
+      if (node) return { startFen: tree.startFen, ucis: pathTo(tree, node.id).map((i) => tree.nodes[i]!.uci) };
+    }
+    return {};
+  };
   const three = useThreeColumns();
   const [openingName, setOpeningName] = useState('');
   /** The sub-opening the line belongs to, when "All" of its parent is trained. */
@@ -308,7 +317,7 @@ function DrillBody({ loaded, onTactics, onReload }: { loaded: Loaded; onTactics?
           <Moves text={played.join(' ')} />
         </p>
       )}
-      {phase !== 'ask' && phase !== 'auto' && <PositionActions fen={fen} />}
+      {phase !== 'ask' && phase !== 'auto' && <PositionActions fen={fen} {...lineTo(fen)} />}
     </>
   );
 

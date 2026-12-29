@@ -1,3 +1,4 @@
+import type { ArrowMode } from '../core/engineArrows';
 import type { Evaluation } from '../core/mistakes';
 import { gameSource } from '../core/gameSource';
 import type { GameSource } from '../core/gameSource';
@@ -496,6 +497,8 @@ export interface Settings {
   pieceSet: 'classic' | 'bold';
   /** How the piece letters in move notation are shown (see core/figurines.ts). */
   moveNotation: MoveNotation;
+  /** Which of the computer's suggestions are drawn on the analysis board. */
+  engineArrows: ArrowMode;
   indexCurated: boolean;
   /** Most tactics puzzles that "Train now" adds in a day. */
   tacticsPerDay: number;
@@ -535,6 +538,7 @@ export const DEFAULT_SETTINGS: Settings = {
   boardColors: 'standard',
   pieceSet: 'classic',
   moveNotation: 'letters',
+  engineArrows: 'all',
   indexCurated: true,
   tacticsPerDay: TACTICS_PER_DAY_DEFAULT,
   tacticsLevel: TACTICS_START_LEVEL,

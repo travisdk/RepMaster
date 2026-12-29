@@ -3,8 +3,8 @@
  * Lichess colour. Which shade each one has depends on the board colours and the theme: see the variables in styles.css.
  */
 
-/** main: the move to play (or the best one). played: the move that was played instead. second, third: other suggestions. */
-export type ArrowRole = 'main' | 'played' | 'second' | 'third';
+/** main: the move to play (or the best one). played: the move that was played instead. second: another move worth showing beside it. */
+export type ArrowRole = 'main' | 'played' | 'second';
 
 export interface RoleShape {
   orig: string;
@@ -23,7 +23,6 @@ export const BRUSHES: Record<BrushName, { key: string; color: string; opacity: n
   main: { key: 'main', color: '#010101', opacity: 1, lineWidth: 14 },
   played: { key: 'played', color: '#010102', opacity: 1, lineWidth: 11 },
   second: { key: 'second', color: '#010103', opacity: 1, lineWidth: 10 },
-  third: { key: 'third', color: '#010104', opacity: 1, lineWidth: 8 },
   green: { key: 'sg', color: '#010105', opacity: 1, lineWidth: 11 },
   red: { key: 'sr', color: '#010106', opacity: 1, lineWidth: 11 },
   blue: { key: 'sb', color: '#010107', opacity: 1, lineWidth: 11 },

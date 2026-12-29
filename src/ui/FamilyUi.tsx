@@ -4,10 +4,11 @@ import { childrenOf, familyIds, headOf, shortName, sumStats } from '../core/fami
 import { uniqueOpeningName } from '../core/sameOpening';
 import type { OpeningStats, UserOpeningRow } from '../data/repositories';
 import { namesIn } from '../data/existingOpenings';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import { Page, ProgressBar } from './components';
 import { RemoveOpening } from './RemoveOpening';
-import { tip, tipOff } from './tip';
+import { tipOff } from './tip';
 import type { Route } from './routes';
 
 /**
@@ -39,48 +40,54 @@ export function FamilyTabs({ rows, id }: { rows: readonly UserOpeningRow[]; id: 
 
 /** Renaming, and moving an opening under another of the same colour or out again. */
 export function OpeningPlace({ row, rows }: { row: UserOpeningRow; rows: readonly UserOpeningRow[] }) {
+  const { t } = useApp();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="opening-place">
+      <button type="button" className="btn ghost" onClick={() => setOpen(true)} data-testid="opening-place">
+        {t('placeHeading')}
+      </button>
+      {open && <PlaceDialog row={row} rows={rows} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+function PlaceDialog({ row, rows, onClose }: { row: UserOpeningRow; rows: readonly UserOpeningRow[]; onClose: () => void }) {
   const { repos, t, bump } = useApp();
   const [name, setName] = useState(row.name);
-  const [from, setFrom] = useState(row.name);
-  // a name changed elsewhere (the catalog's suggestion, another device) replaces what is in the field
-  if (row.name !== from) {
-    setFrom(row.name);
-    setName(row.name);
-  }
+  const [parent, setParent] = useState(row.parentId);
   const hasSubs = rows.some((r) => r.parentId === row.id);
   const parents = rows.filter((r) => r.color === row.color && r.id !== row.id && r.parentId === null);
-  const rename = async () => {
-    const next = name.trim();
-    if (!next || next === row.name) return;
-    await repos.openings.rename(row.id, uniqueOpeningName(next, await namesIn(repos, row.color)));
+  const renamed = name.trim() !== '' && name.trim() !== row.name;
+  const moved = parent !== row.parentId;
+  const save = async () => {
+    if (!renamed && !moved) return;
+    if (renamed) await repos.openings.rename(row.id, uniqueOpeningName(name.trim(), await namesIn(repos, row.color)));
+    if (moved) await repos.openings.setParent(row.id, parent);
     bump();
+    onClose();
   };
   return (
-    <details className="opening-place" data-testid="opening-place">
-      <summary>{t('placeHeading')}</summary>
-      <form
-        className="row-actions"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void rename();
-        }}
-      >
-        <label className="field">
-          <span>{t('renameLabel')}</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} data-testid="rename-input" />
-        </label>
-        <button type="submit" className="btn small" data-testid="rename-save" {...tipOff(!name.trim() || name.trim() === row.name, t('tipRename'))}>
-          {t('renameSave')}
+    <Dialog
+      testId="place-dialog"
+      title={t('placeHeading')}
+      dirty={name !== row.name || moved}
+      onClose={onClose}
+      onSubmit={() => void save()}
+      actions={
+        <button type="submit" className="btn primary" data-testid="rename-save" {...tipOff(!renamed && !moved, t('tipRename'))}>
+          {t('save')}
         </button>
-      </form>
+      }
+    >
+      <label className="field">
+        <span>{t('renameLabel')}</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} data-testid="rename-input" />
+      </label>
       {!hasSubs && row.sourceKind !== 'group' && (
         <label className="field">
           <span>{t('parentLabel')}</span>
-          <select
-            value={row.parentId ?? ''}
-            data-testid="parent-select"
-            onChange={(e) => void repos.openings.setParent(row.id, e.target.value === '' ? null : Number(e.target.value)).then(bump)}
-          >
+          <select value={parent ?? ''} data-testid="parent-select" onChange={(e) => setParent(e.target.value === '' ? null : Number(e.target.value))}>
             <option value="">{t('parentNone')}</option>
             {parents.map((p) => (
               <option key={p.id} value={p.id}>
@@ -90,7 +97,7 @@ export function OpeningPlace({ row, rows }: { row: UserOpeningRow; rows: readonl
           </select>
         </label>
       )}
-    </details>
+    </Dialog>
   );
 }
 
@@ -174,17 +181,21 @@ export function NewGroupForm({ onClose }: { onClose: () => void }) {
     go({ name: 'opening', id });
   };
   return (
-    <form
-      className="panel new-group"
-      data-testid="new-group"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void create();
-      }}
+    <Dialog
+      testId="new-group"
+      title={t('newGroup')}
+      dirty={name.trim() !== ''}
+      onClose={onClose}
+      onSubmit={() => void create()}
+      actions={
+        <button type="submit" className="btn primary" data-testid="group-create" {...tipOff(!name.trim(), t('tipGroupName'))}>
+          {t('groupCreate')}
+        </button>
+      }
     >
       <label className="field">
         <span>{t('groupName')}</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} data-testid="group-name" autoFocus />
+        <input value={name} onChange={(e) => setName(e.target.value)} data-testid="group-name" />
       </label>
       <div className="row-actions" role="radiogroup" aria-label={t('groupColour')}>
         {(['white', 'black'] as const).map((c) => (
@@ -194,14 +205,6 @@ export function NewGroupForm({ onClose }: { onClose: () => void }) {
           </label>
         ))}
       </div>
-      <p className="row-actions">
-        <button type="submit" className="btn primary" data-testid="group-create" {...tipOff(!name.trim(), t('tipGroupName'))}>
-          {t('groupCreate')}
-        </button>
-        <button type="button" className="btn ghost" onClick={onClose} {...tip(t('cancel'))}>
-          {t('cancel')}
-        </button>
-      </p>
-    </form>
+    </Dialog>
   );
 }

@@ -23,6 +23,7 @@ import type { BackupInfo } from '../data/backup';
 import { ChessComSettings } from './chessComSync';
 import { GameSyncSettings } from './gameSync';
 import { SyncSettings } from './SyncSettings';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import { ExternalLink, Page } from './components';
 import { useAsync, useMedia, useThreeColumns } from './hooks';
@@ -76,6 +77,13 @@ export function SettingsPage() {
   const curated = data?.authors.filter((a) => a.origin === 'curated') ?? [];
   const mine = data?.authors.filter((a) => a.origin === 'user') ?? [];
 
+  const [following, setFollowing] = useState(false);
+  const closeFollow = () => {
+    setFollowing(false);
+    setNewAuthor('');
+    setAuthorError('');
+  };
+
   async function addAuthor() {
     const name = newAuthor.trim().replace(/^@/, '');
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,28}$/.test(name)) {
@@ -84,7 +92,7 @@ export function SettingsPage() {
     }
     setAuthorError('');
     await repos.authors.follow(name, Date.now());
-    setNewAuthor('');
+    closeFollow();
     bump();
     reindex();
   }
@@ -299,13 +307,28 @@ export function SettingsPage() {
           </li>
         ))}
       </ul>
-      <div className="row">
-        <input value={newAuthor} onChange={(e) => setNewAuthor(e.target.value)} placeholder={t('usernamePlaceholder')} onKeyDown={(e) => e.key === 'Enter' && void addAuthor()} data-testid="follow-input" />
-        <button className="btn" onClick={() => void addAuthor()}>
-          {t('follow')}
+      <p>
+        <button type="button" className="btn" onClick={() => setFollowing(true)} data-testid="follow-open">
+          {t('followAuthor')}
         </button>
-      </div>
-      {authorError && <p className="error">{authorError}</p>}
+      </p>
+      {following && (
+        <Dialog
+          testId="follow-dialog"
+          title={t('followAuthor')}
+          dirty={newAuthor.trim() !== ''}
+          onClose={closeFollow}
+          onSubmit={() => void addAuthor()}
+          actions={
+            <button type="submit" className="btn primary" data-testid="follow-add">
+              {t('follow')}
+            </button>
+          }
+        >
+          <input value={newAuthor} onChange={(e) => setNewAuthor(e.target.value)} placeholder={t('usernamePlaceholder')} aria-label={t('usernamePlaceholder')} autoCapitalize="none" spellCheck={false} data-testid="follow-input" />
+          {authorError && <p className="error">{authorError}</p>}
+        </Dialog>
+      )}
 
       <h3>{t('suggestedAuthors')}</h3>
       <ul className="author-list suggested">
@@ -425,7 +448,6 @@ function BackupSection() {
       const path = backupPath(await backupFolder(), new Date());
       await writeBackup(repos.db, path, secretVault(repos));
       setState({ kind: 'done', path });
-      if (list) void showList();
     } catch (e) {
       console.error('Backup failed', e);
       setState({ kind: 'failed' });
@@ -446,6 +468,11 @@ function BackupSection() {
     setChoice(undefined);
     setRestore('idle');
   }
+  const closeRestore = () => {
+    setList(undefined);
+    setChoice(undefined);
+    setRestore('idle');
+  };
   async function restoreNow(name: string) {
     setRestore('busy');
     try {
@@ -488,42 +515,47 @@ function BackupSection() {
           {t('backupFailed')}
         </p>
       )}
-      {list && list.length === 0 && (
-        <p className="muted" data-testid="restore-none">
-          {t('restoreNone')}
-        </p>
-      )}
-      {list && list.length > 0 && (
-        <ul className="backup-list" data-testid="restore-list">
-          {list.map((b) => (
-            <li key={b.name} className="row-between">
-              <span>
-                {new Date(b.modified * 1000).toLocaleString(settings.language)} <span className="muted small">· {backupSize(b.size)} · {b.name}</span>
-              </span>
-              <button className="btn ghost small" onClick={() => setChoice(b.name)} disabled={restore === 'busy'} data-testid="restore-choose">
-                {t('restoreThis')}
+      {(list || choice) && (
+        <Dialog
+          testId={choice ? 'restore-confirm' : 'restore-dialog'}
+          title={t('restoreTitle')}
+          locked={restore === 'busy'}
+          onClose={closeRestore}
+          cancel={{ testId: 'restore-cancel' }}
+          actions={
+            choice && (
+              <button type="button" className="btn primary" onClick={() => void restoreNow(choice)} disabled={restore === 'busy'} data-testid="restore-go">
+                {restore === 'busy' ? t('restoreBusy') : t('restoreGo')}
               </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {choice && (
-        <div className="login-card" role="alertdialog" aria-label={t('restoreTitle')} data-testid="restore-confirm">
-          <p>{android ? t('restoreConfirmAndroid') : t('restoreConfirm', { name: choice })}</p>
-          <div className="row-actions">
-            <button className="btn primary" onClick={() => void restoreNow(choice)} disabled={restore === 'busy'} data-testid="restore-go">
-              {restore === 'busy' ? t('restoreBusy') : t('restoreGo')}
-            </button>
-            <button className="btn ghost" onClick={() => setChoice(undefined)} disabled={restore === 'busy'} data-testid="restore-cancel">
-              {t('cancel')}
-            </button>
-          </div>
+            )
+          }
+        >
+          {choice ? (
+            <p>{android ? t('restoreConfirmAndroid') : t('restoreConfirm', { name: choice })}</p>
+          ) : list!.length === 0 ? (
+            <p className="muted" data-testid="restore-none">
+              {t('restoreNone')}
+            </p>
+          ) : (
+            <ul className="backup-list" data-testid="restore-list">
+              {list!.map((b) => (
+                <li key={b.name} className="row-between">
+                  <span>
+                    {new Date(b.modified * 1000).toLocaleString(settings.language)} <span className="muted small">· {backupSize(b.size)} · {b.name}</span>
+                  </span>
+                  <button type="button" className="btn ghost small" onClick={() => setChoice(b.name)} data-testid="restore-choose">
+                    {t('restoreThis')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {restore === 'failed' && (
             <p role="alert" data-testid="restore-failed">
               {t('restoreFailed')}
             </p>
           )}
-        </div>
+        </Dialog>
       )}
     </section>
   );
@@ -532,6 +564,11 @@ function BackupSection() {
 function LichessSection() {
   const { t, auth, authState } = useApp();
   const [token, setToken] = useState('');
+  const [entering, setEntering] = useState(false);
+  const closeToken = () => {
+    setEntering(false);
+    setToken('');
+  };
   const waiting = authState.phase === 'signing-in';
   const signedIn = authState.phase === 'in';
   return (
@@ -576,22 +613,28 @@ function LichessSection() {
       )}
       <details className="advanced">
         <summary>{t('advanced')}</summary>
-        <label className="field-row stack">
-          <span>
-            {t('token')}
-            <small className="muted block">{t('tokenHint')}</small>
-          </span>
-          <input
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            onBlur={() => token.trim() && void auth.setManualToken(token).then(() => setToken(''))}
-            placeholder="lip_…"
-            autoComplete="off"
-            spellCheck={false}
-            data-testid="token"
-          />
-        </label>
+        <p>
+          <button type="button" className="btn ghost" onClick={() => setEntering(true)} data-testid="token-open">
+            {t('tokenEnter')}
+          </button>
+        </p>
+        {entering && (
+          <Dialog
+            testId="token-dialog"
+            title={t('token')}
+            dirty={token.trim() !== ''}
+            onClose={closeToken}
+            onSubmit={() => token.trim() && void auth.setManualToken(token).then(closeToken)}
+            actions={
+              <button type="submit" className="btn primary" disabled={!token.trim()} data-testid="token-save">
+                {t('save')}
+              </button>
+            }
+          >
+            <p className="muted small">{t('tokenHint')}</p>
+            <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="lip_…" aria-label={t('token')} autoComplete="off" spellCheck={false} data-testid="token" />
+          </Dialog>
+        )}
         <ExternalLink href="https://lichess.org/account/oauth/token">{t('tokenCreate')}</ExternalLink>
       </details>
     </section>

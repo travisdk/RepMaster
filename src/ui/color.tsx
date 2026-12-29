@@ -82,7 +82,7 @@ export function ColorBadge({ color, onClick, label = 'you' }: { color: Color; on
  * Flip the board for a moment (button or the F key). Nothing is saved: the view starts again when the page is left.
  * Returns the side to show the board from, and the button.
  */
-export function useFlip(saved: Color): { orientation: Color; flipped: boolean; button: ReactElement } {
+export function useFlip(saved: Color): { orientation: Color; flipped: boolean; reset: () => void; button: ReactElement } {
   const { t } = useApp();
   const [flipped, setFlipped] = useState(false);
   useKeys({ f: () => setFlipped((f) => !f) }, []);
@@ -91,7 +91,7 @@ export function useFlip(saved: Color): { orientation: Color; flipped: boolean; b
       ⇅ {t('flipBoard')} <kbd>F</kbd>
     </button>
   );
-  return { orientation: viewOrientation(saved, flipped), flipped, button };
+  return { orientation: viewOrientation(saved, flipped), flipped, reset: () => setFlipped(false), button };
 }
 
 /** The line above a board: which side you play, and the flip button. */

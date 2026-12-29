@@ -7,6 +7,7 @@ import type { LichessSyncState } from '../core/lichessGames';
 import type { Repos, Settings } from '../data/repositories';
 import { resumably } from '../core/resume';
 import type { AppLife } from '../core/resume';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import { keepScreenOn } from './keepScreenOn';
 import { useAsync } from './hooks';
@@ -212,22 +213,32 @@ export function GameSyncSettings() {
           {t('syncLast', { date: new Date(state.data.lastSyncAt).toLocaleString(settings.language === 'da' ? 'da-DK' : 'en-GB') })}
         </p>
       )}
-      {state.data &&
-        (!askRemove ? (
-          <button className="btn ghost small danger" onClick={() => setAskRemove(true)} data-testid="sync-remove">
-            {t('syncRemove')}
-          </button>
-        ) : (
-          <span className="confirm-inline" role="alert">
-            {t('syncRemoveAsk')}{' '}
-            <button className="btn primary small danger" onClick={() => void gameSync.removeGames().then(() => setAskRemove(false))} data-testid="sync-remove-yes">
+      {state.data && (
+        <button className="btn ghost small danger" onClick={() => setAskRemove(true)} data-testid="sync-remove">
+          {t('syncRemove')}
+        </button>
+      )}
+      {askRemove && (
+        <Dialog
+          testId="sync-remove-ask"
+          title={t('syncRemove')}
+          onClose={() => setAskRemove(false)}
+          actions={
+            <button
+              type="button"
+              className="btn danger"
+              onClick={() =>
+                void gameSync.removeGames().then(() => setAskRemove(false))
+              }
+              data-testid="sync-remove-yes"
+            >
               {t('libraryRemoveYes')}
-            </button>{' '}
-            <button className="btn ghost small" onClick={() => setAskRemove(false)}>
-              {t('cancel')}
             </button>
-          </span>
-        ))}
+          }
+        >
+          <p>{t('syncRemoveAsk')}</p>
+        </Dialog>
+      )}
     </section>
   );
 }

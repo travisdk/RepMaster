@@ -9,6 +9,7 @@ import { SyncCollectionRemoved } from '../core/lichessGames';
 import type { Repos } from '../data/repositories';
 import { resumably } from '../core/resume';
 import type { AppLife } from '../core/resume';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import { keepScreenOn } from './keepScreenOn';
 import { useAsync } from './hooks';
@@ -158,44 +159,69 @@ export function ChessComSettings() {
   const running = useChessComRunning();
   const [typed, setTyped] = useState<string>();
   const [askRemove, setAskRemove] = useState(false);
+  const [editing, setEditing] = useState(false);
   const name = (typed ?? state.data?.username ?? '').trim();
-  const same = !!state.data && state.data.username.toLowerCase() === name.toLowerCase();
   const problem = chessCom.problem && !chessCom.running ? chessCom.problem : undefined;
   return (
     <section className="panel" aria-labelledby="chesscom-h" data-testid="chesscom-section">
       <h2 id="chesscom-h">Chess.com</h2>
       <p className="muted small">{t('chessComHint')}</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name && !chessCom.running) chessCom.fetch(name);
-        }}
-      >
-        <label className="field-row">
-          <span>{t('chessComUser')}</span>
-          <input type="text" value={typed ?? state.data?.username ?? ''} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} data-testid="chesscom-user" />
-        </label>
-        <label className="field-row">
-          <span>{t('chessComAuto')}</span>
-          <input type="checkbox" checked={settings.chessComAuto} onChange={(e) => void setSetting('chessComAuto', e.target.checked)} data-testid="chesscom-auto" />
-        </label>
-        <div className="row-actions">
-          {chessCom.running ? (
-            <>
-              <span role="status" data-testid="chesscom-running">
-                {running}
-              </span>
-              <button type="button" className="btn ghost small" onClick={chessCom.stop} data-testid="chesscom-stop">
-                {t('cancel')}
-              </button>
-            </>
-          ) : (
-            <button type="submit" className="btn" disabled={!name} data-testid={same ? 'chesscom-sync' : 'chesscom-fetch'}>
-              {t(same ? 'syncNow' : 'chessComFetch')}
+      {state.data?.username && (
+        <p data-testid="chesscom-name">
+          {t('chessComUser')}: <strong>{state.data.username}</strong>
+        </p>
+      )}
+      <label className="field-row">
+        <span>{t('chessComAuto')}</span>
+        <input type="checkbox" checked={settings.chessComAuto} onChange={(e) => void setSetting('chessComAuto', e.target.checked)} data-testid="chesscom-auto" />
+      </label>
+      <div className="row-actions">
+        {chessCom.running ? (
+          <>
+            <span role="status" data-testid="chesscom-running">
+              {running}
+            </span>
+            <button type="button" className="btn ghost small" onClick={chessCom.stop} data-testid="chesscom-stop">
+              {t('cancel')}
             </button>
-          )}
-        </div>
-      </form>
+          </>
+        ) : (
+          <>
+            {state.data?.username && (
+              <button type="button" className="btn" onClick={() => chessCom.fetch(state.data!.username)} data-testid="chesscom-sync">
+                {t('syncNow')}
+              </button>
+            )}
+            <button type="button" className={`btn ${state.data?.username ? 'ghost' : ''}`} onClick={() => setEditing(true)} data-testid="chesscom-edit">
+              {t(state.data?.username ? 'chessComChange' : 'chessComAdd')}
+            </button>
+          </>
+        )}
+      </div>
+      {editing && (
+        <Dialog
+          testId="chesscom-dialog"
+          title={t('chessComUser')}
+          dirty={typed !== undefined && typed !== (state.data?.username ?? '')}
+          onClose={() => {
+            setEditing(false);
+            setTyped(undefined);
+          }}
+          onSubmit={() => {
+            if (!name || chessCom.running) return;
+            chessCom.fetch(name);
+            setEditing(false);
+          }}
+          actions={
+            <button type="submit" className="btn primary" disabled={!name || chessCom.running} data-testid="chesscom-fetch">
+              {t('chessComFetch')}
+            </button>
+          }
+        >
+          <p className="muted small">{t('chessComHint')}</p>
+          <input type="text" value={typed ?? state.data?.username ?? ''} onChange={(e) => setTyped(e.target.value)} aria-label={t('chessComUser')} autoComplete="off" autoCapitalize="none" spellCheck={false} data-testid="chesscom-user" />
+        </Dialog>
+      )}
       {problem && (
         <p role="alert" data-testid="chesscom-problem">
           {t(problem === 'notFound' ? 'chessComNotFound' : problem === 'rateLimit' ? 'chessComRateLimit' : 'syncFailed')}
@@ -206,31 +232,35 @@ export function ChessComSettings() {
           {t('syncLast', { date: new Date(state.data.lastSyncAt).toLocaleString(settings.language === 'da' ? 'da-DK' : 'en-GB') })}
         </p>
       )}
-      {state.data &&
-        (!askRemove ? (
-          <button className="btn ghost small danger" onClick={() => setAskRemove(true)} data-testid="chesscom-remove">
-            {t('syncRemove')}
-          </button>
-        ) : (
-          <span className="confirm-inline" role="alert">
-            {t('chessComRemoveAsk')}{' '}
+      {state.data && (
+        <button className="btn ghost small danger" onClick={() => setAskRemove(true)} data-testid="chesscom-remove">
+          {t('syncRemove')}
+        </button>
+      )}
+      {askRemove && (
+        <Dialog
+          testId="chesscom-remove-ask"
+          title={t('syncRemove')}
+          onClose={() => setAskRemove(false)}
+          actions={
             <button
-              className="btn primary small danger"
+              type="button"
+              className="btn danger"
               onClick={() =>
                 void chessCom.removeGames().then(() => {
-                  setAskRemove(false);
-                  setTyped(undefined);
-                })
+                setAskRemove(false);
+                setTyped(undefined);
+              })
               }
               data-testid="chesscom-remove-yes"
             >
               {t('libraryRemoveYes')}
-            </button>{' '}
-            <button className="btn ghost small" onClick={() => setAskRemove(false)}>
-              {t('cancel')}
             </button>
-          </span>
-        ))}
+          }
+        >
+          <p>{t('chessComRemoveAsk')}</p>
+        </Dialog>
+      )}
     </section>
   );
 }

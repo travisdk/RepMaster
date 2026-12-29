@@ -5,7 +5,7 @@ import type { Locator, Page } from '@playwright/test';
 import { Chess } from 'chessops/chess';
 import { parseFen } from 'chessops/fen';
 import { makeSquare, makeUci, parseUci } from 'chessops/util';
-import { SAN_SQUARES, continueAfterImport, mockNetwork, playMove } from './helpers';
+import { SAN_SQUARES, continueAfterImport, mockNetwork, playMove, expectDialog } from './helpers';
 import type { PuzzleFile } from '../../src/core/puzzleData';
 import { treeFromPgn } from '../../src/core/pgn';
 import { SIMPLE_WHITE_PGN } from '../fixtures/pgn';
@@ -77,6 +77,7 @@ test('choose Black with the picker, see it under Black, switch colour with a con
   // switch colour: a warning first, nothing happens until it is confirmed
   await page.getByTestId('rep-black').getByTestId('opening-card').locator('.card-main').click();
   await page.getByTestId('switch-colour').click();
+  await expectDialog(page, 'switch-confirm');
   await expect(page.getByTestId('switch-confirm')).toContainText('progress for this opening starts over');
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.getByTestId('nav-repertoire').click();
@@ -84,6 +85,7 @@ test('choose Black with the picker, see it under Black, switch colour with a con
 
   await page.getByTestId('rep-black').getByTestId('opening-card').locator('.card-main').click();
   await page.getByTestId('switch-colour').click();
+  await expectDialog(page, 'switch-confirm');
   await page.getByTestId('confirm-switch').click();
   await page.getByTestId('nav-repertoire').click();
   await expect(page.getByTestId('rep-white').getByTestId('opening-card')).toHaveCount(1);
@@ -106,12 +108,14 @@ test('an opening can be removed from the repertoire page, after a confirmation',
 
   const card = page.getByTestId('opening-card');
   await card.getByTestId('remove-opening').click();
-  await expect(card).toContainText('Remove it and its progress?');
-  await card.getByRole('button', { name: 'Cancel' }).click();
+  await expectDialog(page, 'remove-dialog');
+  await expect(page.getByTestId('remove-dialog')).toContainText('Remove it and its progress?');
+  await page.getByTestId('remove-dialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(card).toHaveCount(1);
 
   await card.getByTestId('remove-opening').click();
-  await card.getByTestId('confirm-remove').click();
+  await expectDialog(page, 'remove-dialog');
+  await page.getByTestId('confirm-remove').click();
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId('rep-black-empty')).toBeVisible();
 });

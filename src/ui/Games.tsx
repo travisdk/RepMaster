@@ -6,6 +6,7 @@ import type { GameFilter, GameType, UserOutcome } from '../core/gameRecord';
 import { countPgnMoves } from '../core/gameViewer';
 import type { Color } from '../core/types';
 import type { Key } from '../i18n';
+import { AskPopover } from './AskPopover';
 import { useApp } from './app';
 import { copyText } from './clipboard';
 import { Empty, Page, TrashIcon } from './components';
@@ -74,7 +75,7 @@ function MyGames() {
   const games = useAsync(() => repos.games.list(), [version]);
   const [filter, setFilter] = useState<GameFilter>(NO_FILTER);
   const [newest, setNewest] = useState(true);
-  const [askDelete, setAskDelete] = useState<number | undefined>();
+  const [askDelete, setAskDelete] = useState<{ id: number; at: HTMLElement } | undefined>();
   const [copied, setCopied] = useState<number | undefined>();
 
   const all = useMemo(() => games.data ?? [], [games.data]);
@@ -192,24 +193,11 @@ function MyGames() {
                   <button className="btn ghost small" onClick={() => void copyText(g.pgn).then(() => setCopied(g.id))} data-testid="game-copy">
                     {copied === g.id ? t('copiedPgn') : t('copyPgn')}
                   </button>
-                  {askDelete !== g.id ? (
-                    <button className="btn ghost small danger" onClick={() => setAskDelete(g.id)} data-testid="game-delete" aria-label={t('delete')} {...tip(t('delete'))}>
-                      <TrashIcon />
-                    </button>
-                  ) : (
-                    <span className="confirm-inline" role="alert" data-testid="game-delete-confirm">
-                      {t('gameDeleteAsk')}{' '}
-                      <button
-                        className="btn primary small danger"
-                        onClick={() => void repos.games.remove(g.id).then(() => { setAskDelete(undefined); bump(); })}
-                        data-testid="game-delete-yes"
-                      >
-                        {t('gameDeleteYes')}
-                      </button>{' '}
-                      <button className="btn ghost small" onClick={() => setAskDelete(undefined)}>
-                        {t('cancel')}
-                      </button>
-                    </span>
+                  <button className="btn ghost small danger" onClick={(e) => setAskDelete(askDelete?.id === g.id ? undefined : { id: g.id, at: e.currentTarget })} aria-haspopup="menu" data-menu-trigger data-testid="game-delete" aria-label={t('delete')} {...tip(t('delete'))}>
+                    <TrashIcon />
+                  </button>
+                  {askDelete?.id === g.id && (
+                    <AskPopover anchor={askDelete.at} testId="game-delete-confirm" question={t('gameDeleteAsk')} yes={t('gameDeleteYes')} yesTestId="game-delete-yes" onYes={() => void repos.games.remove(g.id).then(bump)} onClose={() => setAskDelete(undefined)} />
                   )}
                 </div>
               </li>

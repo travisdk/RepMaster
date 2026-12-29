@@ -16,6 +16,7 @@ import type { ClashChoice, Resolution, ImportResult, PlannedOpening } from '../d
 import { DuplicateChoice, MergeReceipt } from './sameOpeningUi';
 import type { ClashItem } from './sameOpeningUi';
 import type { StoredChapter } from '../data/repositories';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import { usePageShown } from './keepAlive';
 import { ExternalLink, MiniBoard, Page, YouAreIn } from './components';
@@ -28,6 +29,7 @@ import { hasPuzzles } from '../data/puzzleStore';
 import type { Color } from '../core/types';
 import { AboutPosition } from './AboutPosition';
 import { PositionActions } from './PositionActions';
+import { openingUcis } from '../core/catalog';
 import { ColorPicker, useColorChoice, useFlip } from './color';
 import { ImportNotice } from './ImportNotice';
 
@@ -75,7 +77,7 @@ export function GroupPage({ path }: { path: string[] }) {
         <div className="col-board" ref={colRef}>
           <div className="board-bar">{flip.button}</div>
           <Board fen={group.opening.fen} orientation={flip.orientation} animate={false} testId="group-board" />
-          <PositionActions fen={group.opening.fen} />
+          <PositionActions fen={group.opening.fen} startFen={START_FEN} ucis={openingUcis(group.opening)} />
           <YouAreIn opening={group.opening} />
           <MoveList
             testId="group-moves"
@@ -180,13 +182,13 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
     else go({ name: 'learn', id: next });
   }
 
-  if (clash) {
-    const items: ClashItem[] = clash.planned.flatMap((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship, conflicts: p.twin.conflicts, subName: p.twin.subName, parentName: p.twin.parentName }] : []));
-    return (
-      <section aria-labelledby="studies-h">
-        <h2 id="studies-h">{t('dupTitle')}</h2>
+  return (
+    <section aria-labelledby="studies-h">
+      <h2 id="studies-h">{t('studies')}</h2>
+      {clash && (
+        <Dialog testId="clash-dialog" wide title={t('dupTitle')} cancel={false} onClose={() => setClash(undefined)}>
         <DuplicateChoice
-          items={items}
+          items={clash.planned.flatMap<ClashItem>((p, index) => (p.twin ? [{ index, name: p.twin.row.name, next: p.name, color: p.color, canMerge: p.twin.canMerge, kinship: p.twin.kinship, conflicts: p.twin.conflicts, subName: p.twin.subName, parentName: p.twin.parentName }] : []))}
           choices={clash.choices}
           resolutions={clash.resolutions}
           onChoose={(index, choice) => setClash((c) => c && { ...c, choices: { ...c.choices, [index]: choice } })}
@@ -202,14 +204,10 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
           }}
           onCancel={() => setClash(undefined)}
         />
-      </section>
-    );
-  }
-
-  if (merged) {
-    return (
-      <section aria-labelledby="studies-h">
-        <h2 id="studies-h">{t('mergeReceiptTitle')}</h2>
+        </Dialog>
+      )}
+      {merged && (
+        <Dialog testId="merged-dialog" title={t('mergeReceiptTitle')} cancel={false} onClose={() => setMerged(undefined)}>
         <MergeReceipt
           results={merged.result.merged.map((m) => ({ name: m.name, result: m.result }))}
           subs={merged.result.subs}
@@ -220,15 +218,12 @@ function ChaptersSection({ path, title, color }: { path: string[]; title: string
             else go({ name: 'learn', id: m.next });
           }}
         />
-      </section>
-    );
-  }
-
-  return (
-    <section aria-labelledby="studies-h">
-      <h2 id="studies-h">{t('studies')}</h2>
+        </Dialog>
+      )}
       {notice && (
-        <ImportNotice count={notice.count} onContinue={() => go({ name: 'learn', id: notice.next })} onCleanUp={() => go({ name: 'cleanup', id: notice.next })} />
+        <Dialog testId="notice-dialog" title={t('studies')} cancel={false} onClose={() => setNotice(undefined)}>
+          <ImportNotice count={notice.count} onContinue={() => go({ name: 'learn', id: notice.next })} onCleanUp={() => go({ name: 'cleanup', id: notice.next })} />
+        </Dialog>
       )}
       {searching && (
         <p className="muted small searching" role="status" data-testid="group-indexing">

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { chooseSide, continueAfterImport, mockNetwork, playMove } from './helpers';
+import { chooseSide, continueAfterImport, mockNetwork, playMove, expectDialog } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await mockNetwork(page);
@@ -45,7 +45,7 @@ test('analysis from Learn: play a variation, see lines in plain words and arrows
   await expect(page.getByTestId('eval-sentence')).toHaveText(/^(White|Black) is |About equal/);
   await expect(page.getByTestId('engine-depth')).toContainText('Searched');
   await expect(page.getByTestId('engine-panel')).not.toContainText(/centipawn|multipv|uci/i);
-  await expect(page.locator('[data-testid="analysis-board"] .cg-shapes line')).not.toHaveCount(0);
+  await expect(page.locator('[data-testid="analysis-board"] .engine-arrow')).not.toHaveCount(0);
   await expect(page.getByTestId('eval-bar')).toBeVisible();
   await page.screenshot({ path: 'docs/screenshots/33-analysis.png' });
 
@@ -98,10 +98,12 @@ test('analysis from Learn: play a variation, see lines in plain words and arrows
 
   // paste a FEN
   await page.getByTestId('new-position').click();
+  await expectDialog(page, 'new-panel');
   await page.getByTestId('new-input').fill('8/8/8/4k3/8/8/4P3/4K3 w - - 0 1');
   await page.getByTestId('new-load').click();
   await expect(board(page)).toHaveAttribute('data-fen', '8/8/8/4k3/8/8/4P3/4K3 w - - 0 1');
   await page.getByTestId('new-position').click();
+  await expectDialog(page, 'new-panel');
   await page.getByTestId('new-input').fill('8/8/8/4k3/8/8/4P3/4K3 w - - 0');
   await page.getByTestId('new-input').fill('8/8/8/8/8/8/8/4K3 w - - 0 1');
   await page.getByTestId('new-load').click();
@@ -113,6 +115,7 @@ test('analysis from Learn: play a variation, see lines in plain words and arrows
 
   // save under a name, leave and open it again from the list
   await page.getByTestId('save-analysis').click();
+  await expectDialog(page, 'save-panel');
   await page.getByTestId('save-name').fill('Queen’s Gambit ideas');
   await page.getByTestId('save-confirm').click();
   await expect(page.getByTestId('an-note')).toContainText('Saved');
@@ -121,6 +124,7 @@ test('analysis from Learn: play a variation, see lines in plain words and arrows
   await page.getByTestId('nav-analysis').click();
   await expect(page.getByTestId('an-move')).toHaveCount(5); // the board is as it was left
   await page.getByTestId('new-position').click(); // the board is kept after leaving the page
+  await expectDialog(page, 'new-panel');
   await page.getByTestId('new-start').click();
   await expect(page.getByTestId('an-move')).toHaveCount(0);
   await page.getByTestId('saved-open').first().click();
@@ -163,6 +167,7 @@ test('"Add to my repertoire" from the analysis: as a new opening with the side q
   await page.getByTestId('nav-analysis').click();
   for (const [a, b] of [['e2', 'e4'], ['e7', 'e5'], ['g1', 'f3'], ['b8', 'c6'], ['f1', 'b5']] as const) await mv(page, a, b);
   await page.getByTestId('to-repertoire').click();
+  await expectDialog(page, 'rep-panel');
   await expect(page.getByTestId('rep-panel')).toBeVisible();
   // into the opening I have: the first four moves are there already, Bb5 is new
   await page.getByTestId('rep-existing').selectOption({ index: 1 });

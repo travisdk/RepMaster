@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
-import { chooseSide, continueAfterImport, mockNetwork } from './helpers';
+import { chooseSide, continueAfterImport, mockNetwork, expectDialog } from './helpers';
 import { OWN_PGN_FILE } from '../fixtures/masters';
 
 test.beforeEach(async ({ page }) => {
@@ -123,6 +123,7 @@ test('the collection lists its games at once, warns before a second import of th
   // the same file again: asked first
   await page.getByTestId('library-import-open').click();
   await page.getByTestId('library-file').setInputFiles(pgnFile('club.pgn', OWN_PGN_FILE));
+  await expectDialog(page, 'library-duplicate');
   await expect(page.getByTestId('library-duplicate')).toContainText('"club" is already there');
   await expect(page.getByTestId('library-message')).toHaveCount(0);
   await page.getByTestId('library-replace').click();
@@ -172,8 +173,8 @@ test('a game and a whole collection can be removed, after a question', async ({ 
 
   // one game: asked first, and "cancel" changes nothing
   await page.getByTestId('library-game-delete').first().click();
-  await expect(page.getByTestId('library-game-confirm')).toBeVisible();
-  await page.getByTestId('library-game-confirm').getByRole('button', { name: 'Cancel' }).click();
+  await expectDialog(page, 'library-game-confirm');
+  await page.getByTestId('library-game-confirm').getByRole('menuitem', { name: 'Cancel' }).click();
   await expect(page.getByTestId('library-game')).toHaveCount(2);
   await page.getByTestId('library-game-delete').first().click();
   await page.getByTestId('library-game-yes').click();
@@ -182,6 +183,7 @@ test('a game and a whole collection can be removed, after a question', async ({ 
 
   // the whole collection
   await page.getByTestId('library-remove').click();
+  await expectDialog(page, 'library-remove-confirm');
   await expect(page.getByTestId('library-remove-confirm')).toContainText('Remove "club" and its 1 games');
   await page.getByTestId('library-remove-yes').click();
   await expect(page.getByTestId('library-imports')).toHaveCount(0);

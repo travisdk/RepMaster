@@ -122,7 +122,7 @@ function PuzzlePlayer({
           <BoardBar color={run.color} flip={flip.button} />
           <Board fen={fen} orientation={flip.orientation} lastMove={lastMove} arrow={arrow} interactive={interactive} nonce={nonce} testId="puzzle-board" />
         </div>
-        {!three && phase === 'done' && <PositionActions fen={fen} />}
+        {!three && phase === 'done' && <PositionActions fen={fen} startFen={puzzle.fen} ucis={puzzle.moves} />}
       </div>
       <div className="col-side">
         {phase !== 'done' ? (
@@ -158,7 +158,7 @@ function PuzzlePlayer({
       </div>
       {three && (
         <div className="col-extra">
-          {phase === 'done' && <PositionActions fen={fen} />}
+          {phase === 'done' && <PositionActions fen={fen} startFen={puzzle.fen} ucis={puzzle.moves} />}
           <p className="muted small">{t('creditPuzzles')}</p>
         </div>
       )}

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { positionKey } from '../../src/core/repertoireChoice';
 import { treeFromPgn } from '../../src/core/pgn';
-import { chooseSide, continueAfterImport, mockEngine, mockNetwork } from './helpers';
+import { chooseSide, continueAfterImport, mockEngine, mockNetwork, expectDialog } from './helpers';
 
 const ACCELERATED = '1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 g6 *';
 const HYPER = '1. e4 c5 2. Nf3 g6 3. d4 cxd4 4. Nxd4 Bg7 *';
@@ -121,8 +121,10 @@ test('games are analysed; each kind of finding has its action, and the opening p
 
   // "Fix it in my repertoire": the better move is chosen, the old one set aside
   await page.getByTestId('sec-weak').getByTestId('finding-fix').click();
+  await expectDialog(page, 'fix-dialog');
   await page.getByTestId('fix-apply').click();
   await expect(page.getByTestId('fix-done')).toContainText('e6');
+  await page.getByTestId('dialog-cancel').click();
   const second = () => rows<{ san: string; main: number }>(page, `SELECT n.san, n.main FROM move_node n JOIN move_node p ON p.user_opening_id = n.user_opening_id AND p.idx = n.parent_idx WHERE p.san = 'd4' AND p.ply = 5 AND n.fen_before LIKE 'r1bqkbnr/pp1ppppp/2n5/%' ORDER BY n.san`);
   await expect.poll(second).toEqual([
     { san: 'cxd4', main: 0 },

@@ -1,16 +1,15 @@
-import { useState } from 'react';
 import { resolveFeatured } from '../core/featured';
 import { pathKey, suggestColor } from '../core/catalog';
 import { tacticsQuota } from '../core/puzzle';
 import { topLevel } from '../core/family';
 import { todayPlan } from '../core/dailyPlan';
-import { searchCatalog } from '../core/search';
 import { featuredEntries } from '../core/featured';
 import type { Color } from '../core/types';
 import { useApp } from './app';
 import { MiniBoard } from './components';
 import { isLowCoverage, useCoverageJob } from './extendUi';
 import { useAsync } from './hooks';
+import { OpeningSearch } from './OpeningSearch';
 import { HomeSync } from './SyncSettings';
 import { tip } from './tip';
 
@@ -25,7 +24,6 @@ interface CatalogCard {
 export function Home() {
   const { repos, catalog, settings, t, go, version, route } = useApp();
   const filter = route.name === 'home' ? route.color : undefined;
-  const [query, setQuery] = useState('');
 
   const { data } = useAsync(async () => {
     const now = Date.now();
@@ -42,10 +40,6 @@ export function Home() {
   }, [version]);
 
   const boost = new Set(featuredEntries.map((e) => pathKey(e.path)));
-  const hits = (query.trim().length >= 2 ? searchCatalog(catalog, query, filter ? 40 : 10, boost) : []).filter(
-    (h) => !filter || suggestColor(h.group.opening) === filter,
-  );
-
   // The suggested openings. Filtered by colour, the curated ones come first and the biggest families fill up.
   const cards: CatalogCard[] = resolveFeatured(catalog)
     .filter((f) => !filter || f.color === filter)
@@ -89,30 +83,16 @@ export function Home() {
           </button>
         </p>
       )}
-      <div className="search">
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t('searchPlaceholder')}
-          aria-label={t('searchPlaceholder')}
-          data-testid="search"
-          autoFocus={!hasOpenings && data !== undefined && !filter}
-        />
-        {query.trim().length >= 2 && (
-          <ul className="search-results" data-testid="search-results">
-            {hits.length === 0 && <li className="muted">{t('noResults')}</li>}
-            {hits.map((h) => (
-              <li key={h.group.key}>
-                <button className="result" onClick={() => go({ name: 'group', path: h.group.path })}>
-                  <span>{h.group.title}</span>
-                  <span className="eco">{h.group.opening.eco}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <OpeningSearch
+        testId="search"
+        listTestId="search-results"
+        placeholder={t('searchPlaceholder')}
+        limit={filter ? 40 : 10}
+        boost={boost}
+        accept={filter ? (g) => suggestColor(g.opening) === filter : undefined}
+        autoFocus={!hasOpenings && data !== undefined && !filter}
+        onPick={(g) => go({ name: 'group', path: g.path })}
+      />
       <div className="card-grid featured" data-testid="featured">
         {cards.map((f) => (
           <button key={f.title} className="card family-card" onClick={() => go({ name: 'group', path: f.path })}>

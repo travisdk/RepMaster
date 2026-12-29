@@ -186,7 +186,7 @@ export const SAN_SQUARES: Record<string, [string, string]> = {
 
 /** Positions where the (scripted) engine says something specific, keyed by the first four FEN fields; every other position is level. */
 export interface EngineScript {
-  byFen: Record<string, { cp?: number; mate?: number; pv: string[] }>;
+  byFen: Record<string, { cp?: number; mate?: number; pv: string[]; /** Further suggestions, best first after the one above. */ more?: { cp: number; pv: string[] }[] }>;
   fallbackCp?: number;
 }
 
@@ -198,7 +198,8 @@ export async function mockEngine(page: Page, script: EngineScript) {
       const c = cfg.byFen[fen.split(' ').slice(0, 4).join(' ')];
       const pv = c ? c.pv : [(opts && opts.searchMoves && opts.searchMoves[0]) || 'a2a3'];
       const score = c && c.mate !== undefined ? { mate: c.mate } : { cp: c ? (c.cp ?? 0) : (cfg.fallbackCp ?? 20) };
-      return { lines: pv.length ? [{ move: pv[0], score, pv, depth: 12, rank: 1 }] : [] };
+      const more = (c?.more ?? []).map((l, i) => ({ move: l.pv[0], score: { cp: l.cp }, pv: l.pv, depth: 12, rank: i + 2 }));
+      return { lines: pv.length ? [{ move: pv[0], score, pv, depth: 12, rank: 1 }, ...more] : [] };
     };
   }, script);
 }
@@ -269,4 +270,17 @@ export async function dragMove(page: Page, testId: string, from: string, to: str
   await board.hover({ position: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } });
   await board.hover({ position: b });
   await page.mouse.up();
+}
+
+/** A dialog, sheet or popover is on the screen, all of it, as soon as it has been asked for. */
+export async function expectDialog(page: Page, testId: string) {
+  const dialog = page.getByTestId(testId);
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  const box = (await dialog.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width + 0.5);
+  expect(box.y + box.height).toBeLessThanOrEqual(view.height + 0.5);
 }

@@ -20,6 +20,7 @@ import { isParkedNode, linesThrough, parkedTops, subtreeIds } from '../core/bran
 import { defaultSelection, linesPassing, moveMark, nodesOf } from '../core/treeView';
 import { planDrill } from '../core/drill';
 import type { DrillCard, DrillOpening } from '../core/drill';
+import { Dialog } from './Dialog';
 import { useApp } from './app';
 import { Board } from './Board';
 import { NameNotice } from './nameNotice';
@@ -57,6 +58,7 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   const [menu, setMenu] = useState<'move' | 'bar'>();
   /** "Move this branch to a sub-opening" is asking for the name. */
   const [subName, setSubName] = useState<string>();
+  const subSuggested = useRef('');
   /** "Fix it in my repertoire" is open for what the user's games say about the selected move. */
   const [fixing, setFixing] = useState(false);
   const three = useThreeColumns();
@@ -154,7 +156,9 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
   }
   const askSub = (nodeId: number) => {
     setConfirmDelete(false);
-    setSubName(catalogNameAt(catalog, tree, nodeId)?.title ?? `${row.name} (${plyMove(tree.nodes[nodeId]!.ply, tree.nodes[nodeId]!.san)})`);
+    const suggestion = catalogNameAt(catalog, tree, nodeId)?.title ?? `${row.name} (${plyMove(tree.nodes[nodeId]!.ply, tree.nodes[nodeId]!.san)})`;
+    subSuggested.current = suggestion;
+    setSubName(suggestion);
   };
   async function moveToSub(nodeId: number) {
     const made = await moveBranchToSub(repos, catalog, id, nodeId, subName!.trim(), Date.now());
@@ -288,33 +292,36 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
             <p className="muted">
               <span className={`dot ${row.color}`} aria-hidden /> {row.color === 'white' ? t('asWhite') : t('asBlack')}
             </p>
-            {!switching ? (
-              <button className="btn ghost" onClick={() => { setSwitching(true); setDuplicate(false); }} data-testid="switch-colour" {...tip(t('tipSwitch'))}>
-                {t('switchColor')}
-              </button>
-            ) : (
-              <div className="confirm" data-testid="switch-confirm">
-                <span>{t('switchColorWarn', { color: colorWord(newColor) })}</span>
-                <button
-                  className="btn danger"
-                  onClick={async () => {
-                    const res = await repos.openings.switchColor(id, newColor);
-                    if (res === 'duplicate') {
-                      setDuplicate(true);
+            <button className="btn ghost" onClick={() => { setSwitching(true); setDuplicate(false); }} data-testid="switch-colour" {...tip(t('tipSwitch'))}>
+              {t('switchColor')}
+            </button>
+            {switching && (
+              <Dialog
+                testId="switch-confirm"
+                title={t('switchColor')}
+                onClose={() => setSwitching(false)}
+                actions={
+                  <button
+                    type="button"
+                    className="btn danger"
+                    onClick={async () => {
+                      const res = await repos.openings.switchColor(id, newColor);
+                      if (res === 'duplicate') {
+                        setDuplicate(true);
+                        setSwitching(false);
+                        return;
+                      }
                       setSwitching(false);
-                      return;
-                    }
-                    setSwitching(false);
-                    bump();
-                  }}
-                  data-testid="confirm-switch"
-                >
-                  {t('switchColorYes', { color: colorWord(newColor) })}
-                </button>
-                <button className="btn ghost" onClick={() => setSwitching(false)}>
-                  {t('cancel')}
-                </button>
-              </div>
+                      bump();
+                    }}
+                    data-testid="confirm-switch"
+                  >
+                    {t('switchColorYes', { color: colorWord(newColor) })}
+                  </button>
+                }
+              >
+                <p>{t('switchColorWarn', { color: colorWord(newColor) })}</p>
+              </Dialog>
             )}
             {duplicate && (
               <p className="muted" role="status" data-testid="switch-duplicate">
@@ -371,7 +378,7 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
       />
       <div className={`two-col${three ? ' three' : ''}`}>
         <div className="col-board">
-          <BoardBar color={row.color} onChangeSide={row.sourceKind === 'built' ? undefined : () => { setSwitching(true); setDuplicate(false); document.querySelector('[data-testid="colour-section"]')?.scrollIntoView?.({ block: 'center' }); }} flip={flip.button} />
+          <BoardBar color={row.color} onChangeSide={row.sourceKind === 'built' ? undefined : () => { setSwitching(true); setDuplicate(false); }} flip={flip.button} />
           <Board fen={fens.at(-1)!} orientation={flip.orientation} animate={false} testId="opening-board" lastMove={lastNode ? [tree.nodes[lastNode]!.uci.slice(0, 2), tree.nodes[lastNode]!.uci.slice(2, 4)] : undefined} />
           <YouAreIn fens={fens} />
         </div>
@@ -465,39 +472,42 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
                 </p>
               )}
               {subName !== undefined && otherMove && (
-                <form
-                  className="tree-delete-ask"
-                  data-testid="move-sub-ask"
-                  onSubmit={(e) => {
-                    e.preventDefault();
+                <Dialog
+                  testId="move-sub-ask"
+                  title={t('moveToSub')}
+                  dirty={subName !== subSuggested.current}
+                  onClose={() => setSubName(undefined)}
+                  returnTo={selectedMove}
+                  onSubmit={() => {
                     if (subName.trim()) void moveToSub(sel);
                   }}
+                  actions={
+                    <button type="submit" className="btn primary" data-testid="move-sub-yes" {...tipOff(!subName.trim(), t('tipGroupName'))}>
+                      {t('moveToSubYes')}
+                    </button>
+                  }
                 >
                   <label className="field">
                     <span>{t('conflictSubName')}</span>
-                    <input value={subName} onChange={(e) => setSubName(e.target.value)} data-testid="move-sub-name" autoFocus />
+                    <input value={subName} onChange={(e) => setSubName(e.target.value)} data-testid="move-sub-name" />
                   </label>
-                  <button type="submit" className="btn primary small" data-testid="move-sub-yes" {...tipOff(!subName.trim(), t('tipGroupName'))}>
-                    {t('moveToSubYes')}
-                  </button>
-                  <button type="button" className="btn ghost small" onClick={() => setSubName(undefined)}>
-                    {t('cancel')}
-                  </button>
-                </form>
+                </Dialog>
               )}
               {confirmDelete && sel !== 0 && (
-                <div
-                  className="tree-delete-ask"
-                  role="alertdialog"
-                  aria-labelledby="tree-delete-q"
-                  data-testid="tree-delete-ask"
-                  onKeyDown={(e) => {
-                    if (e.key !== 'Escape') return;
-                    setConfirmDelete(false);
-                    focusMove();
-                  }}
+                <Dialog
+                  testId="tree-delete-ask"
+                  title={t('treeDelete')}
+                  onClose={() => setConfirmDelete(false)}
+                  returnTo={selectedMove}
+                  // the safe answer has the focus (no field, so Cancel gets it): a second key press deletes nothing
+                  cancel={{ testId: 'tree-delete-no', label: t('treeDeleteNo') }}
+                  actions={
+                    <button type="button" className="btn danger" onClick={() => void remove(sel)} data-testid="tree-delete-yes">
+                      {t('treeDeleteYes')}
+                    </button>
+                  }
                 >
-                  <span id="tree-delete-q">
+                  <p>
                     {withMoves(
                       t,
                       'treeDeleteAsk',
@@ -507,23 +517,8 @@ export function OpeningPage({ id, switchColor }: { id: number; switchColor?: boo
                         lines: plural(counts[sel] ?? 0, 'linesCount', 'linesCountOne'),
                       },
                     )}
-                  </span>
-                  <button className="btn danger small" onClick={() => void remove(sel)} data-testid="tree-delete-yes">
-                    {t('treeDeleteYes')}
-                  </button>
-                  {/* the safe answer has the focus, so a second key press deletes nothing */}
-                  <button
-                    className="btn ghost small"
-                    autoFocus
-                    onClick={() => {
-                      setConfirmDelete(false);
-                      focusMove();
-                    }}
-                    data-testid="tree-delete-no"
-                  >
-                    {t('treeDeleteNo')}
-                  </button>
-                </div>
+                  </p>
+                </Dialog>
               )}
             </div>
             {lines.length === 0 && tops.length > 0 && <p className="muted">{t('allParked')}</p>}
