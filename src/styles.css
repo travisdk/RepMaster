@@ -89,6 +89,9 @@ kbd { font: 0.72em ui-monospace, monospace; background: rgba(127,127,127,0.18); 
 .app { min-height: 100%; display: flex; flex-direction: column; }
 .topbar { display: flex; align-items: center; gap: 1.5rem; padding: 0.8rem 2rem; background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .brand { border: 0; background: none; font-weight: 700; font-size: 1.25rem; display: flex; align-items: center; gap: 0.5rem; padding: 0.2rem 0.4rem; }
+/* the name with the version in small text under it; both together are lower than the bar */
+.brand-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; white-space: nowrap; }
+.brand-version { font-size: 0.7rem; font-weight: 500; color: var(--muted); }
 /* the logo has a white background: a green outline in the layout's accent colour keeps its edge visible */
 .logo { display: block; flex: none; border-radius: 22%; box-shadow: 0 0 0 2px var(--accent); }
 .topbar nav { display: flex; flex-wrap: nowrap; gap: 0.25rem; flex: 1; min-width: 0; position: relative; }
@@ -917,10 +920,10 @@ label[for] + :is(input, textarea, select) { display: block; width: 100%; box-siz
   .learn-tree .notation-tree { flex: 1 1 auto; max-height: none; min-height: 3rem; }
 }
 
-/* Narrow screens: below 480 px the logo has no name beside it, so the menu has room for "More" and nothing in the bar
+/* Narrow screens: below 480 px the logo has no name or version beside it, so the menu has room for "More" and nothing in the bar
    lies over anything else. The menu measures the room it is given (fitNav in navLayout.ts). */
 @media (max-width: 480px) {
-  .topbar .brand .brand-name { display: none; }
+  .topbar .brand .brand-text { display: none; }
 }
 
 /* Narrow windows: a compact page head, so that the board lies above the action line at the bottom of the window and is never

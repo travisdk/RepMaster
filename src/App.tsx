@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from 'react';
+import { version as packageVersion } from '../package.json';
 import { APP_NAME, OFFLINE_RETRY_MS } from './core/config';
+import { displayVersion } from './core/version';
 import { storedCuratedList } from './core/authors';
 import type { Catalog } from './core/catalog';
 import { Indexer } from './core/indexer';
@@ -263,7 +265,11 @@ export function App({ repos, catalog, initial, restored = false }: { repos: Repo
       <div className={`app pieces-${settings.pieceSet}`}>
         <header className="topbar">
           <button className="brand" onClick={() => go({ name: 'home' })} aria-label={APP_NAME}>
-            <LogoMark size={24} /> <span className="brand-name">{APP_NAME}</span>
+            <LogoMark size={24} />
+            <span className="brand-text">
+              <span className="brand-name">{APP_NAME}</span>
+              <span className="brand-version" data-testid="brand-version">{displayVersion(packageVersion)}</span>
+            </span>
           </button>
           <TopNav onBack={stack.length > 1 ? back : undefined} />
           <FullscreenButton />

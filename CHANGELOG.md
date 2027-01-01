@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.9
+
+- The version number is shown in small text under the name in the top bar (not in windows narrower than 480 px).
+
 ## 1.0.0-beta.8
 
 - Analysis: go to an opening by name or ECO code, with its moves; "Analyse this position" brings the moves too.

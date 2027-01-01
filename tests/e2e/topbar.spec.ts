@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import packageJson from '../../package.json' with { type: 'json' };
+import { displayVersion } from '../../src/core/version';
 import { mockNetwork } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -34,6 +36,17 @@ async function open(page: Page, name: string) {
   if (!(await direct.isVisible())) await page.getByTestId('nav-more').click();
   await page.getByTestId(`nav-${name}`).click();
 }
+
+test('the version stands in small text under the name', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await page.goto('/');
+  const version = page.getByTestId('brand-version');
+  await expect(version).toHaveText(displayVersion(packageJson.version));
+  const name = (await page.locator('header.topbar .brand-name').boundingBox())!;
+  const box = (await version.boundingBox())!;
+  expect(box.y, 'below the name').toBeGreaterThanOrEqual(name.y + name.height - 1);
+  await expectOneLine(page);
+});
 
 for (const width of [1180, 1024]) {
   test(`the top bar is one line at ${width} px, and every item can be reached`, async ({ page }) => {
