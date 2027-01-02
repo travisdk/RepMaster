@@ -43,11 +43,28 @@ function keptAddress<R extends { name: string }>(route: R): R {
 }
 
 /** The sections of the menu that go back to where the user was, also when that started from a position or an opening. */
-const RESUMED = new Set(['analysis', 'play', 'games', 'add']);
+const RESUMED = new Set(['analysis', 'play', 'add']);
+
+/** The pages on which a game chosen in Games is replayed. A model game opened from a line belongs to that line. */
+const isReplay = (route: { name: string; modelLine?: boolean }) => (route.name === 'game' || route.name === 'libraryGame' || route.name === 'masterGame') && !route.modelLine;
+
+/**
+ * Coming to Games from elsewhere goes back to the game the user had open there. From the game itself, "Games" is the way
+ * to the list.
+ */
+function resumeGames<R extends { name: string }>(pages: readonly KeptPage<R>[], route: R): R {
+  const newest = (list: readonly KeptPage<R>[]) => [...list].sort((a, b) => b.seen - a.seen)[0];
+  const current = newest(pages);
+  if (current && (current.route.name === 'games' || isReplay(current.route))) return route;
+  const last = newest(pages.filter((p) => (p.route.name === 'games' || isReplay(p.route)) && !p.done));
+  return last ? last.route : route;
+}
 
 /** A plain "go to analysis" means the analysis the user was in last, not a new one. */
 export function resumeRoute<R extends { name: string }>(pages: readonly KeptPage<R>[], route: R): R {
-  if (Object.keys(route).length > 1 || !RESUMED.has(route.name)) return route;
+  if (Object.keys(route).length > 1) return route;
+  if (route.name === 'games') return resumeGames(pages, route);
+  if (!RESUMED.has(route.name)) return route;
   const last = pages.filter((p) => p.route.name === route.name && !p.done).sort((a, b) => b.seen - a.seen)[0];
   return last ? last.route : route;
 }

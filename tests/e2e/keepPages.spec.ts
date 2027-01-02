@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mockNetwork, playMove } from './helpers';
+import { OWN_PGN_FILE } from '../fixtures/masters';
 
 test.beforeEach(async ({ page }) => {
   await mockNetwork(page, { explorer: 'ok', requests: [] });
@@ -41,4 +42,21 @@ test('fields, tabs and the scroll position are kept', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(at);
   await page.getByTestId('nav-games').click();
   await expect(page.getByTestId('games-panel')).toHaveAttribute('data-tab', 'collection');
+});
+
+test('a game chosen in Games is still open after another tab, and "Games" on it goes to the list', async ({ page }) => {
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('add-kind-collection').click();
+  await page.getByTestId('library-file').setInputFiles({ name: 'club.pgn', mimeType: 'application/x-chess-pgn', buffer: Buffer.from(OWN_PGN_FILE) });
+  await page.getByTestId('library-see').click();
+  await page.getByTestId('library-player').fill('Hansen');
+  await page.getByTestId('library-search-go').click();
+  await page.getByTestId('library-game').first().click();
+  await page.getByTestId('view-next').click();
+  await page.getByTestId('nav-analysis').click();
+  await page.getByTestId('nav-games').click();
+  await expect(page.getByTestId('view-board')).toBeVisible();
+  await expect(page.getByTestId('view-prev')).not.toHaveAttribute('aria-disabled', 'true');
+  await page.getByTestId('nav-games').click();
+  await expect(page.getByTestId('games-panel')).toBeVisible();
 });

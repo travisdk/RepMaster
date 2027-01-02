@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-beta.10
+
+- A larger board on tablets, laptops and large screens: it takes more of the window's height and is no longer capped in width.
+- In wide, low windows the top bar and page head are lower, and the clocks of a game stand beside the board.
+- In such windows "You are in" may be below the edge of the screen; scroll to see it.
+- A game chosen in Games is still open when you come back from another tab. Click "Games" again for the list.
+
 ## 1.0.0-beta.9
 
 - The version number is shown in small text under the name in the top bar (not in windows narrower than 480 px).

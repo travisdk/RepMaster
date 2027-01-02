@@ -211,14 +211,17 @@ button.card:hover { transform: translateY(-2px); }
 .addlink { margin-top: 1.5rem; }
 
 /* two column layout with board */
-.two-col { display: grid; grid-template-columns: minmax(280px, 560px) minmax(300px, 1fr); gap: 2.5rem; align-items: start; }
+/* Board screens: the board is as large as the window's height allows; --board-reserve is what stands above it. Its column is
+   no wider than that, so the rest of the width goes to the right column. */
+.two-col { --board-reserve: 290px; --board-max: max(280px, calc(100vh - var(--board-reserve) - var(--board-extra, 0px) - var(--board-head, 0px) + var(--board-beside, 0px))); display: grid; grid-template-columns: minmax(280px, var(--board-max)) minmax(360px, 1fr); gap: 2.5rem; align-items: start; }
 @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
 /* the columns may shrink below the board's size, so the board follows a narrower window (no sideways scrolling) */
 .two-col > * { min-width: 0; }
-/* Board screens: the board shrinks with the window height, so the board and the line under it fit on one screen. */
-.col-board { display: grid; gap: 0.9rem; max-width: max(280px, calc(100vh - 340px)); }
+.col-board { display: grid; gap: 0.9rem; max-width: var(--board-max); }
+/* the evaluation bar stands beside the board: the column is that much wider, so the board is as large as without it */
+.two-col:has(> .col-board > .board-with-eval) { --board-beside: 26px; }
 /* the two rows of captured pieces take their height from the board, so the line under it stays on the screen */
-.col-board:has(.captured) { max-width: max(280px, calc(100vh - 340px - 2 * (var(--captured-h) - var(--captured-tuck)))); }
+.col-board:has(.captured) { max-width: max(280px, calc(100vh - var(--board-reserve) - var(--board-extra, 0px) - var(--board-head, 0px) + var(--board-beside, 0px) - 2 * (var(--captured-h) - var(--captured-tuck)))); }
 /* the rows use part of the space there already is above and below the board, so what follows moves as little as it can */
 .col-board > :has(.captured) { margin-block: calc(-1 * var(--captured-tuck)); }
 .col-side { display: grid; gap: 1.2rem; align-content: start; }
@@ -714,6 +717,12 @@ button.danger:has(> .trash-icon) { display: inline-flex; align-items: center; ju
 .game-clock { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 1.1rem; padding: 0.2rem 0.6rem; margin: 0.3rem 0; width: max-content; border-radius: 8px; background: var(--surface-2, #eee); color: var(--muted); }
 .game-clock.active { background: var(--accent-soft); color: var(--accent-strong); }
 .game-clock.low { color: var(--blunder); }
+/* what else must be on the screen with the board: the clocks above and below it, the buttons of a replay below it */
+.two-col:has(> .col-board > .game-clock) { --board-extra: 88px; }
+.two-col:has(> .col-board > .view-nav) { --board-extra: 66px; }
+.col-board > .game-clock { margin: 0; }
+/* a page head with a way back over the title is a line higher */
+.page:has(> .page-head .page-back) .two-col { --board-head: 24px; }
 .my-games { margin-top: 2rem; }
 .level-range { max-width: none; }
 
@@ -956,7 +965,7 @@ p, .comment-text, .fold-text, .about-text, .explain-box, .game-comment { max-wid
 .game-info-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 /* Board pages with a third column (see useThreeColumns): the board still follows the height of the window */
 @media (min-width: 1501px) {
-  .two-col.three { grid-template-columns: minmax(280px, min(calc(100vh - 320px), 44%)) minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; }
+  .two-col.three { grid-template-columns: minmax(280px, min(var(--board-max), 44%)) minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; }
   .col-extra .learn-tree { position: sticky; top: 5.4rem; margin: 0; }
   .col-extra .learn-tree .notation-tree { max-height: calc(100vh - 14rem); }
 }
@@ -1034,4 +1043,30 @@ html.dialog-open { overflow: hidden; }
 @media (max-width: 599px) {
   .dialog-backdrop { padding: 0; place-items: end stretch; }
   .dialog, .dialog.wide { width: 100%; max-height: 90dvh; border-radius: 16px 16px 0 0; border-width: 1px 0 0; padding-bottom: calc(1.2rem + env(safe-area-inset-bottom)); }
+}
+
+/* A wide but low window (a tablet lying down, a small laptop): the top bar and the page head are made low, with the
+   subtitle beside the title, and the height goes to the board. */
+@media (min-width: 901px) and (max-height: 800px) {
+  .topbar { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+  .page { padding-top: 0.35rem; }
+  .page-head { margin-bottom: 0.4rem; }
+  .page-title:not(:has(.page-back)) { display: flex; flex: 1; align-items: baseline; gap: 0.8rem; }
+  .page-title:not(:has(.page-back)) h1 { flex: 0 1 auto; }
+  .page-title:not(:has(.page-back)) .subtitle { flex: 1 1 0; min-width: 0; }
+  h1, .page-measure-title { font-size: 1.35rem; }
+  .page-head .btn { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+  .board-bar { margin-bottom: 0.2rem; }
+  .board-bar .btn { padding-top: 0.3rem; padding-bottom: 0.3rem; }
+  .two-col { --board-reserve: 220px; }
+  .two-col.learn > .col-side { top: 4.5rem; max-height: calc(100vh - 8.5rem); }
+  /* the clocks stand beside the board, so they take none of its height */
+  .two-col:has(> .col-board > .game-clock) { --board-extra: 0px; --board-beside: 5.5rem; }
+  .col-board:has(> .game-clock) { grid-template-columns: minmax(0, 1fr) max-content; column-gap: 0.6rem; }
+  .col-board:has(> .game-clock) > * { grid-column: 1; }
+  .col-board:has(> .game-clock) > :is(.board, .board-stack) { grid-row: 2; }
+  .col-board > .game-clock { grid-row: 2; }
+  .col-board:has(> .game-clock) > .game-clock { grid-column: 2; }
+  .col-board > .game-clock[data-testid='clock-opponent'] { align-self: start; }
+  .col-board > .game-clock[data-testid='clock-me'] { align-self: end; }
 }

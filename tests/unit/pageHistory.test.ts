@@ -22,6 +22,20 @@ describe('the pages kept behind the one on screen', () => {
     expect(resumeRoute<Route>(pages, { name: 'play' })).toEqual({ name: 'play' });
   });
 
+  it('Games goes back to the game that was open, and from that game to the list', () => {
+    const game: Route = { name: 'game', id: 3 };
+    const away = visit({ name: 'games' }, game, { name: 'analysis' });
+    expect(resumeRoute<Route>(away, { name: 'games' })).toEqual(game);
+    const onGame = visit({ name: 'games' }, game);
+    expect(resumeRoute<Route>(onGame, { name: 'games' })).toEqual({ name: 'games' });
+    // the list was looked at after the game: the list
+    const left = visit({ name: 'games' }, game, { name: 'games' }, { name: 'home' });
+    expect(resumeRoute<Route>(left, { name: 'games' })).toEqual({ name: 'games' });
+    // a model game belongs to the line it was opened from
+    const model = visit({ name: 'games' }, { name: 'masterGame', id: 'a', modelLine: true }, { name: 'home' });
+    expect(resumeRoute<Route>(model, { name: 'games' })).toEqual({ name: 'games' });
+  });
+
   it('the build guide is one page however it is opened: the one in progress', () => {
     const fromGroup: Route = { name: 'build', path: ['Italian Game'], color: 'white' };
     const pages = visit({ name: 'home' }, fromGroup, { name: 'settings' }, { name: 'build' });
